@@ -2,6 +2,8 @@
 
 Device Tracker is an IT inventory application for CLAC IT, built as a CMPT 339 project. It is designed to replace the Excel inventory workbook with a PostgreSQL database and a web interface.
 
+Currently /web is independent from the backend and database.
+
 ## Project layout
 
 | Path | Contents |
