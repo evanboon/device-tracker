@@ -4,4 +4,16 @@
 node_modules/
 __pycache__/
 .venv/
+*.tsbuildinfo
 *.log
+logs/
+
+# Compiled application output
+dist/
+
+# Test output
+coverage/
+
+# OS files if present
+.DS_Store
+Thumbs.db
