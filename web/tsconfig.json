@@ -1,3 +1,4 @@
+// Type-check the frontend as browser code with JSX and Vite module resolution.
 {
   "compilerOptions": {
     "target": "ES2022",

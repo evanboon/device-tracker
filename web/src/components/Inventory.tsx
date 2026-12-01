@@ -1,75 +1,116 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Download, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
-import { LOCATIONS, TODAY_ISO, fmtMonth, type LifeState, type Workstation } from '../data'
-import { useStore, type Row } from '../store'
+/* List live workstations and apply the inventory view to the returned records. */
+
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, Download, Search, SlidersHorizontal, X } from 'lucide-react'
+import { useApiRead, type Status, type WorkstationOptions, type WorkstationRecord } from '../api'
+import { fmtMonth, toISO } from '../dates'
 import { Code } from './ui'
-import { LIFE_COLOR } from './Lifecycle'
 import Detail from './Detail'
-import AddDialog from './AddDialog'
 
-type View = 'in-service' | 'active' | 'spare' | 'lapsed' | 'replace' | 'review' | 'retired'
-const VIEWS: { id: View; label: string; test: (r: Row) => boolean; color?: string }[] = [
-  { id: 'in-service', label: 'All', test: (r) => r.w.status !== 'Retired' },
-  { id: 'active', label: 'Active', test: (r) => r.w.status === 'Active' },
-  { id: 'spare', label: 'Spare', test: (r) => r.w.status === 'Spare' },
-  { id: 'lapsed', label: 'Out of warranty', color: 'var(--color-lapsed)', test: (r) => r.w.status !== 'Retired' && !!r.w.warrantyExpiry && r.w.warrantyExpiry < TODAY_ISO },
-  { id: 'replace', label: 'Due for replacement', color: 'var(--color-replace)', test: (r) => r.life === 'replace' },
-  { id: 'review', label: 'Needs review', color: 'var(--color-review)', test: (r) => r.review.length > 0 },
-  { id: 'retired', label: 'Retired', test: (r) => r.w.status === 'Retired' },
-]
+type LifeState = 'covered' | 'lapsed' | 'replace' | 'excepted' | 'unknown' | 'retired'
+const LIFE_COLOR: Record<LifeState, string> = {
+  covered: 'var(--color-covered)',
+  lapsed: 'var(--color-lapsed)',
+  replace: 'var(--color-replace)',
+  excepted: 'var(--color-replace)',
+  unknown: 'var(--color-ink-3)',
+  retired: 'var(--color-ink-3)',
+}
 
-type SortKey = 'name' | 'user' | 'model' | 'site' | 'status' | 'warranty'
+type Row = { w: WorkstationRecord; modelLabel: string; life: LifeState; haystack: string }
+
+type SortKey = 'name' | 'user' | 'model' | 'site' | 'warranty'
+/**
+ * Pick a sortable value and place missing assignees and dates last in ascending order.
+ */
 const sortValue = (r: Row, k: SortKey) =>
-  k === 'name' ? r.w.name ?? r.w.tag
-  : k === 'user' ? r.w.user ?? '￿'
+  k === 'name' ? r.w.name ?? r.w.serviceTag
+  : k === 'user' ? r.w.assignedUser ?? '￿'
   : k === 'model' ? r.modelLabel
-  : k === 'site' ? r.site?.code ?? ''
-  : k === 'status' ? r.w.status
-  : r.w.warrantyExpiry ?? '9999'
+  : k === 'site' ? r.w.site.code
+  : r.w.warranty?.expiry ?? '9999'
 
 const ROW_H = 56
 
-/** One short line per row, so the list reads as words instead of a wall of bars. */
-function lifeShort(w: Workstation, life: LifeState) {
+/**
+ * Compare stored warranty and replacement dates with the browser’s local calendar date.
+ */
+function lifecycle(w: WorkstationRecord, today: string): LifeState {
+  if (w.status === 'Retired') return 'retired'
+  if (w.replacementException) return 'excepted'
+  if (w.warranty?.eligibleDate && w.warranty.eligibleDate <= today) return 'replace'
+  if (!w.warranty?.expiry) return 'unknown'
+  return w.warranty.expiry < today ? 'lapsed' : 'covered'
+}
+
+/**
+ * Summarize the stored warranty dates and current replacement hold.
+ */
+function lifeShort(w: WorkstationRecord, life: LifeState) {
   if (life === 'retired') return 'Retired'
   if (life === 'unknown') return 'No warranty date'
-  if (life === 'covered') return `Warranty to ${fmtMonth(w.warrantyExpiry!)}`
-  if (life === 'lapsed') return `Warranty ended ${fmtMonth(w.warrantyExpiry!)}`
+  if (life === 'covered') return `Warranty to ${fmtMonth(w.warranty!.expiry!)}`
+  if (life === 'lapsed') return `Warranty ended ${fmtMonth(w.warranty!.expiry!)}`
   if (life === 'excepted') return 'Replacement on hold'
-  return `Due since ${fmtMonth(w.eligibleDate!)}`
+  return `Due since ${fmtMonth(w.warranty!.eligibleDate!)}`
 }
-const params = new URLSearchParams(location.search)
-
-export default function Inventory({ openTag, onOpenTag }: { openTag: string | null; onOpenTag: (t: string | null) => void }) {
-  const { rows, sites, departments, byTag, notify } = useStore()
+/**
+ * Load live workstations and options, then display the selected site and matching records.
+ */
+export default function Inventory({ active, openTag, onOpenTag }: {
+  active: boolean
+  openTag: string | null
+  onOpenTag: (tag: string | null) => void
+}) {
+  const inventory = useApiRead<WorkstationRecord[]>('/api/workstations')
+  const options = useApiRead<WorkstationOptions>('/api/workstation-options')
+  const { sites, departments, statuses } = options.state.phase === 'ready'
+    ? options.state.data : { sites: [], departments: [], statuses: [] }
+  const today = toISO(new Date())
+  /**
+   * Prepare searchable text and lifecycle labels when the API response changes.
+   */
+  const rows = useMemo(() => {
+    if (inventory.state.phase !== 'ready') return []
+    return inventory.state.data.map((w): Row => {
+      const modelLabel = w.model ? `${w.model.manufacturer} ${w.model.name}` : ''
+      return {
+        w, modelLabel, life: lifecycle(w, today),
+        haystack: [w.serviceTag, w.name, w.assignedUser, modelLabel].join(' ').toLowerCase(),
+      }
+    })
+  }, [inventory.state, today])
+  const locations = useMemo(() => [...new Set(rows.flatMap(({ w }) => w.location ? [w.location] : []))].sort(), [rows])
   const [siteId, setSiteId] = useState<number | null>(null)
-  const [view, setView] = useState<View>((params.get('view') as View) || 'in-service')
+  const [status, setStatus] = useState<Status | null>(null)
   const [query, setQuery] = useState('')
   const [deptId, setDeptId] = useState<number | null>(null)
   const [location_, setLocation] = useState<string | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'name', dir: 1 })
-  const [adding, setAdding] = useState(false)
   const [showFilters, setShowFilters] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  const inSite = useMemo(() => (siteId ? rows.filter((r) => r.w.siteId === siteId) : rows), [rows, siteId])
-  const counts = useMemo(() => Object.fromEntries(VIEWS.map((v) => [v.id, inSite.filter(v.test).length])) as Record<View, number>, [inSite])
+  const inSite = useMemo(() => (siteId ? rows.filter((r) => r.w.site.id === siteId) : rows), [rows, siteId])
 
+  /**
+   * Apply the filters together and break sort ties using the service tag.
+   */
   const list = useMemo(() => {
-    const test = VIEWS.find((v) => v.id === view)!.test
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-    // A search looks everywhere in the site, retired workstations included, so nothing is "missing".
+    const needle = query.trim().toLowerCase()
+    // Site, status, and search share one live inventory response. Leaving
+    // status unset includes retired devices at the selected site.
     const out = inSite.filter(
       (r) =>
-        (words.length ? words.every((q) => r.haystack.includes(q)) : test(r)) &&
-        (!deptId || r.w.deptId === deptId) &&
+        (!needle || r.haystack.includes(needle)) &&
+        (!status || r.w.status === status) &&
+        (!deptId || r.w.department?.id === deptId) &&
         (!location_ || r.w.location === location_),
     )
     return out.sort((a, b) => {
       const x = sortValue(a, sort.key), y = sortValue(b, sort.key)
-      return (x < y ? -1 : x > y ? 1 : (a.w.name ?? '').localeCompare(b.w.name ?? '')) * sort.dir
+      return (x < y ? -1 : x > y ? 1 : a.w.serviceTag.localeCompare(b.w.serviceTag)) * sort.dir
     })
-  }, [inSite, view, query, deptId, location_, sort])
+  }, [inSite, status, query, deptId, location_, sort])
 
   // Windowed rendering: only the rows on screen are in the DOM.
   const scroller = useRef<HTMLDivElement>(null)
@@ -83,22 +124,27 @@ export default function Inventory({ openTag, onOpenTag }: { openTag: string | nu
   }, [])
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 })
-  }, [view, siteId, query, deptId, location_, sort])
+  }, [status, siteId, query, deptId, location_, sort])
   const first = Math.max(0, Math.floor(scrollTop / ROW_H) - 6)
   const last = Math.min(list.length, Math.ceil((scrollTop + height) / ROW_H) + 6)
 
-  const selected = openTag ? byTag.get(openTag) : undefined
-  const selectedIndex = selected ? list.findIndex((r) => r.w.tag === openTag) : -1
+  const selectedIndex = list.findIndex((r) => r.w.serviceTag === openTag)
+  const openedInitialRecord = useRef(false)
 
   useEffect(() => {
-    if (params.get('open') === 'first' && list[0]) onOpenTag(list[Math.min(3, list.length - 1)].w.tag)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    const params = new URLSearchParams(window.location.search)
+    if (!active || openedInitialRecord.current || params.get('open') !== 'first' || !list[0]) return
+    openedInitialRecord.current = true
+    onOpenTag(list[0].w.serviceTag)
+  }, [active, list, onOpenTag])
 
+  /**
+   * Select the adjacent visible record and scroll its row into view.
+   */
   const move = (delta: number) => {
     if (!list.length) return
     const i = Math.min(list.length - 1, Math.max(0, (selectedIndex < 0 ? -1 : selectedIndex) + delta))
-    onOpenTag(list[i].w.tag)
+    onOpenTag(list[i].w.serviceTag)
     const el = scroller.current!
     const top = i * ROW_H
     if (top < el.scrollTop) el.scrollTop = top
@@ -106,33 +152,49 @@ export default function Inventory({ openTag, onOpenTag }: { openTag: string | nu
   }
 
   useEffect(() => {
+    /**
+     * Focus inventory search with / when focus is outside a form control.
+     */
     const onKey = (e: KeyboardEvent) => {
       const typing = /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)
-      if (e.key === '/' && !typing) {
+      if (active && e.key === '/' && !typing) {
         e.preventDefault()
         searchRef.current?.focus()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [active])
 
+  /**
+   * Download the currently filtered and sorted records as CSV.
+   */
   const exportCsv = () => {
-    const head = ['Service tag', 'Workstation name', 'Site', 'Department', 'Model', 'Primary user', 'Status', 'Work location', 'Warranty ends', 'Replacement eligible', 'Last sign-in']
-    const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const head = ['Service tag', 'Workstation name', 'Site', 'Department', 'Model', 'Assigned user', 'Status', 'Work location', 'Warranty ends', 'Replacement eligible', 'Last sign-in']
+    // Neutralize spreadsheet formula prefixes in live text before escaping CSV.
+    /**
+     * Quote a CSV value and neutralize text that spreadsheets could treat as a formula.
+     */
+    const cell = (v: unknown) => {
+      const text = String(v ?? '')
+      const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text
+      return `"${safe.replace(/"/g, '""')}"`
+    }
     const body = list.map((r) =>
-      [r.w.tag, r.w.name, r.site?.name, r.dept?.name, r.modelLabel, r.w.user, r.w.status, r.w.location, r.w.warrantyExpiry, r.w.eligibleDate, r.w.lastLogin].map(cell).join(','),
+      [r.w.serviceTag, r.w.name, r.w.site.name, r.w.department?.name, r.modelLabel, r.w.assignedUser, r.w.status, r.w.location, r.w.warranty?.expiry, r.w.warranty?.eligibleDate, r.w.lastLoginDate].map(cell).join(','),
     )
     const url = URL.createObjectURL(new Blob([[head.map(cell).join(','), ...body].join('\r\n')], { type: 'text/csv' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `workstations-${TODAY_ISO}.csv`
+    a.download = `workstations-${today}.csv`
     a.click()
     URL.revokeObjectURL(url)
-    notify(`Exported ${list.length.toLocaleString()} workstations`)
   }
 
   const site = sites.find((s) => s.id === siteId)
+  /**
+   * Render a column header that toggles direction when it is already selected.
+   */
   const SortHead = ({ k, children, className = '' }: { k: SortKey; children: string; className?: string }) => (
     <button
       className={`flex items-center gap-1 text-left text-sm font-medium hover:text-ink ${sort.key === k ? 'text-ink' : 'text-ink-2'} ${className}`}
@@ -145,54 +207,41 @@ export default function Inventory({ openTag, onOpenTag }: { openTag: string | nu
   )
 
   const dept = departments.find((d) => d.id === deptId)
-  const filterCount = (deptId ? 1 : 0) + (location_ ? 1 : 0)
+  const filterCount = (deptId ? 1 : 0) + (location_ ? 1 : 0) + (status ? 1 : 0)
 
   return (
     <div className="flex h-full">
       <section className="list flex min-w-0 flex-1 flex-col bg-sheet" aria-label="Workstations">
-        {/* Title doubles as the site picker: one place to choose a site view. */}
-        <div className="flex flex-wrap items-center gap-3 px-5 pt-5 pb-3">
-          <label className="relative mr-auto inline-flex items-center">
-            <span className="sr-only">Site</span>
-            <select
-              style={{ fieldSizing: 'content' } as CSSProperties}
-              className="peer appearance-none bg-transparent pr-8 text-2xl font-semibold tracking-[-0.01em] hover:text-petrol-deep"
-              value={siteId ?? ''}
-              onChange={(e) => setSiteId(e.target.value ? Number(e.target.value) : null)}
-            >
-              <option value="">All sites</option>
-              {sites.filter((s) => s.active).map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
-            <ChevronDown size={20} className="pointer-events-none absolute right-1 text-ink-3 peer-hover:text-petrol-deep" />
-          </label>
-          <button className="btn btn-quiet text-ink-2" onClick={exportCsv} title="Download the current list as a CSV file Excel can open"><Download size={15} />Export</button>
-          <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus size={16} />Add workstation</button>
+        <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3">
+          <h1 className="text-2xl font-semibold">Workstations</h1>
+          <button className="btn btn-quiet text-ink-2" disabled={inventory.state.phase !== 'ready'} onClick={exportCsv} title="Download the current list as a CSV file Excel can open"><Download size={15} />Export</button>
         </div>
 
-        {/* Each tab is a view and its count. */}
-        <div role="tablist" aria-label="Views" className="flex gap-5 overflow-x-auto border-b border-rule px-5">
-          {VIEWS.map((v) => {
-            const on = v.id === view && !query
+        {options.state.phase === 'error' && <div className="flex items-center gap-3 px-5 pb-3" role="alert">
+          <span>Site and department choices could not load. {options.state.message}</span>
+          <button className="btn btn-sm" onClick={options.retry}>Retry choices</button>
+        </div>}
+
+        {/* These buttons filter one list. aria-pressed identifies the site in use. */}
+        <nav aria-label="Inventory sites" className="flex gap-5 overflow-x-auto border-b border-rule px-5">
+          {[{ id: null, name: 'All sites' }, ...sites].map((choice) => {
+            const selected = choice.id === siteId
             return (
               <button
-                key={v.id}
-                role="tab"
-                aria-selected={on}
+                key={choice.id ?? 'all'}
+                type="button"
+                aria-pressed={selected}
                 onClick={() => {
-                  setView(v.id)
-                  setQuery('')
+                  setSiteId(choice.id)
+                  onOpenTag(null)
                 }}
-                className={`-mb-px flex flex-none items-center gap-1.5 border-b-2 pt-1 pb-2.5 whitespace-nowrap ${on ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-2 hover:text-ink'}`}
+                className={`flex-none border-b-2 pt-1 pb-2.5 whitespace-nowrap ${selected ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-2 hover:text-ink'}`}
               >
-                {v.color && <span className="size-2 rounded-full" style={{ background: v.color }} />}
-                {v.label}
-                <span className={`tnum text-sm ${on ? 'text-ink-2' : 'text-ink-3'}`}>{counts[v.id].toLocaleString()}</span>
+                {choice.name}
               </button>
             )
           })}
-        </div>
+        </nav>
 
         <div className="flex flex-wrap items-center gap-2 px-5 py-3">
           <div className="relative min-w-[220px] flex-1">
@@ -200,7 +249,7 @@ export default function Inventory({ openTag, onOpenTag }: { openTag: string | nu
             <input
               ref={searchRef}
               className="input !h-9 !pr-9 !pl-9"
-              placeholder="Search service tag, name, user or model"
+              placeholder="Search service tag, name, assigned user or model"
               aria-label="Search workstations"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -219,17 +268,21 @@ export default function Inventory({ openTag, onOpenTag }: { openTag: string | nu
           <div className="flex flex-wrap items-center gap-2 px-5 pb-3">
             {showFilters ? (
               <>
+                <select className="input !h-8 w-auto" aria-label="Status" value={status ?? ''} onChange={(e) => setStatus(statuses.find((choice) => choice === e.target.value) ?? null)}>
+                  <option value="">Any status</option>
+                  {statuses.map((choice) => <option key={choice}>{choice}</option>)}
+                </select>
                 <select className="input !h-8 w-auto" aria-label="Department" value={deptId ?? ''} onChange={(e) => setDeptId(e.target.value ? Number(e.target.value) : null)}>
                   <option value="">Any department</option>
                   {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
                 <select className="input !h-8 w-auto" aria-label="Work location" value={location_ ?? ''} onChange={(e) => setLocation(e.target.value || null)}>
                   <option value="">Any work location</option>
-                  {LOCATIONS.map((l) => <option key={l}>{l}</option>)}
+                  {locations.map((l) => <option key={l}>{l}</option>)}
                 </select>
               </>
             ) : (
-              [dept && { label: dept.name, clear: () => setDeptId(null) }, location_ && { label: location_, clear: () => setLocation(null) }]
+              [status && { label: status, clear: () => setStatus(null) }, dept && { label: dept.name, clear: () => setDeptId(null) }, location_ && { label: location_, clear: () => setLocation(null) }]
                 .filter((x): x is { label: string; clear: () => void } => !!x)
                 .map((f) => (
                   <button key={f.label} className="inline-flex h-7 items-center gap-1 rounded-full bg-chassis px-3 text-sm hover:bg-chassis-2" onClick={f.clear} aria-label={`Remove filter ${f.label}`}>
@@ -237,7 +290,7 @@ export default function Inventory({ openTag, onOpenTag }: { openTag: string | nu
                   </button>
                 ))
             )}
-            {filterCount > 0 && <button className="text-sm text-ink-2 underline underline-offset-2 hover:text-ink" onClick={() => { setDeptId(null); setLocation(null) }}>Clear filters</button>}
+            {filterCount > 0 && <button className="text-sm text-ink-2 underline underline-offset-2 hover:text-ink" onClick={() => { setStatus(null); setDeptId(null); setLocation(null) }}>Clear filters</button>}
           </div>
         )}
 
@@ -262,25 +315,32 @@ export default function Inventory({ openTag, onOpenTag }: { openTag: string | nu
             }
           }}
         >
-          {list.length === 0 ? (
+          {inventory.state.phase === 'loading' ? (
+            <p className="p-6" role="status">Loading workstations…</p>
+          ) : inventory.state.phase === 'error' ? (
+            <div className="p-6" role="alert">
+              <p>Could not load workstations. {inventory.state.message}</p>
+              <button className="btn mt-3" onClick={inventory.retry}>Retry inventory</button>
+            </div>
+          ) : list.length === 0 ? (
             <div className="px-6 py-14 text-center">
               <p className="text-lg font-semibold">{query ? `Nothing matches “${query}”` : 'No workstations in this view'}</p>
               <p className="mt-1 text-ink-2">
-                {query ? `Search looks at service tag, name, user and model${site ? ` in ${site.name}` : ''}.` : 'Try another tab, or clear the filters.'}
+                {query ? `Search looks at service tag, name, assigned user and model${site ? ` in ${site.name}` : ''}.` : 'Try another site, or clear the filters.'}
               </p>
-              {(siteId || deptId || location_) && (
-                <button className="btn mt-4" onClick={() => { setSiteId(null); setDeptId(null); setLocation(null) }}>Search all sites and departments</button>
+              {(siteId || filterCount > 0) && (
+                <button className="btn mt-4" onClick={() => { setSiteId(null); setStatus(null); setDeptId(null); setLocation(null) }}>Clear site and filters</button>
               )}
             </div>
           ) : (
             <div style={{ height: list.length * ROW_H, position: 'relative' }}>
               {list.slice(first, last).map((r, i) => {
-                const on = r.w.tag === openTag
+                const on = r.w.serviceTag === openTag
                 const quiet = r.life === 'covered' || r.life === 'retired'
                 return (
                   <div
-                    key={r.w.tag}
-                    onClick={() => onOpenTag(r.w.tag)}
+                    key={r.w.serviceTag}
+                    onClick={() => onOpenTag(r.w.serviceTag)}
                     aria-selected={on}
                     className={`row ${siteId ? '' : 'with-site'} absolute inset-x-0 cursor-pointer border-b border-rule-2 ${on ? 'bg-petrol-wash shadow-[inset_3px_0_0_var(--color-petrol)]' : 'hover:bg-chassis/60'} ${r.w.status === 'Retired' ? 'text-ink-2' : ''}`}
                     style={{ top: (first + i) * ROW_H, height: ROW_H }}
@@ -288,15 +348,15 @@ export default function Inventory({ openTag, onOpenTag }: { openTag: string | nu
                     <div className="min-w-0 leading-snug">
                       <div className="flex items-center gap-1.5">
                         <Code className="truncate font-semibold">{r.w.name ?? 'Unnamed'}</Code>
-                        {r.review.length > 0 && <span className="size-2 flex-none rounded-full bg-review" title={r.review.map((x) => x.text).join(' ')} aria-label="Needs review" />}
+                        {r.w.status === 'Needs Review' && <span className="size-2 flex-none rounded-full bg-review" title="Needs review" aria-label="Needs review" />}
                       </div>
-                      <Code className="text-xs text-ink-3">{r.w.tag}</Code>
+                      <Code className="text-xs text-ink-3">{r.w.serviceTag}</Code>
                     </div>
                     <div className="c-user truncate">
-                      {r.w.status === 'Spare' ? <span className="text-ink-3">Spare</span> : r.w.user ?? <span className="text-ink-3">Nobody</span>}
+                      {r.w.assignedUser ?? <span className="text-ink-3">Unassigned</span>}
                     </div>
                     <div className="c-model truncate text-ink-2">{r.modelLabel}</div>
-                    <div className="c-site"><Code className="text-sm text-ink-2">{r.site?.code}</Code></div>
+                    <div className="c-site"><Code className="text-sm text-ink-2">{r.w.site.code}</Code></div>
                     <div className={`flex items-center justify-end gap-2 text-sm whitespace-nowrap ${quiet ? 'text-ink-3' : 'text-ink'}`}>
                       {!quiet && <span className="size-2 flex-none rounded-full" style={{ background: LIFE_COLOR[r.life] }} />}
                       {lifeShort(r.w, r.life)}
@@ -309,20 +369,19 @@ export default function Inventory({ openTag, onOpenTag }: { openTag: string | nu
         </div>
 
         <div className="flex-none border-t border-rule-2 px-5 py-2 text-sm text-ink-3">
-          <span className="tnum">{list.length.toLocaleString()} workstation{list.length === 1 ? '' : 's'}{query && ', retired included'}</span>
+          {inventory.state.phase === 'ready' && <span className="tnum">{list.length.toLocaleString()} workstation{list.length === 1 ? '' : 's'}</span>}
         </div>
       </section>
 
-      {selected && (
+      {active && openTag && (
         <Detail
-          key={selected.w.tag}
-          row={selected}
+          key={openTag}
+          tag={openTag}
           onClose={() => onOpenTag(null)}
           position={selectedIndex >= 0 ? `${selectedIndex + 1} of ${list.length.toLocaleString()}` : null}
           onStep={selectedIndex >= 0 ? move : undefined}
         />
       )}
-      {adding && <AddDialog defaultSiteId={siteId} onClose={() => setAdding(false)} onAdded={(tag) => { setAdding(false); setQuery(tag); onOpenTag(tag) }} />}
     </div>
   )
 }

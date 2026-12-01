@@ -1,3 +1,5 @@
+/* Start the Express server on the configured host and port. */
+
 import { app } from "./app.js";
 import { env } from "./config/env.js";
 
