@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Inventory from './components/Inventory'
+import SitesAndLists from './components/SitesAndLists'
 
 const NAV = [
   { id: 'inventory', label: 'Inventory' },
@@ -22,13 +23,14 @@ function initialScreen(): Screen {
 }
 
 /**
- * Show live inventory and keep future pages available as placeholders.
+ * Show live inventory and catalogues, with placeholders for future pages.
  * Inventory stays mounted so navigation preserves its selection and filters.
  */
 export default function App() {
   const [screen, setScreen] = useState(initialScreen)
   const [visitedInventory, setVisitedInventory] = useState(screen === 'inventory')
   const [openTag, setOpenTag] = useState<string | null>(null)
+  const [catalogueRevision, setCatalogueRevision] = useState(0)
   const pageTitle = NAV.find(({ id }) => id === screen)?.label
 
   /**
@@ -37,6 +39,13 @@ export default function App() {
   function navigate(next: Screen) {
     if (next === 'inventory') setVisitedInventory(true)
     setScreen(next)
+  }
+
+  /**
+   * Invalidate inventory labels and form choices after a catalogue save.
+   */
+  function refreshInventoryCatalogues() {
+    setCatalogueRevision((revision) => revision + 1)
   }
 
   return (
@@ -67,10 +76,11 @@ export default function App() {
       <main className="relative min-h-0 flex-1">
         {visitedInventory && (
           <div className={screen === 'inventory' ? 'h-full' : 'hidden'}>
-            <Inventory active={screen === 'inventory'} openTag={openTag} onOpenTag={setOpenTag} />
+            <Inventory active={screen === 'inventory'} openTag={openTag} onOpenTag={setOpenTag} catalogueRevision={catalogueRevision} />
           </div>
         )}
-        {screen !== 'inventory' && (
+        {screen === 'reference' && <SitesAndLists onSaved={refreshInventoryCatalogues} />}
+        {(screen === 'import' || screen === 'ask') && (
           <section className="h-full bg-sheet px-5 py-6">
             <h1 className="text-2xl font-semibold">{pageTitle}</h1>
             <p className="mt-1 text-ink-2">This page is not connected yet.</p>

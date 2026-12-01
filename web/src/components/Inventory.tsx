@@ -6,6 +6,7 @@ import { useApiRead, type Status, type WorkstationOptions, type WorkstationRecor
 import { fmtMonth, toISO } from '../dates'
 import { Code } from './ui'
 import Detail from './Detail'
+import WorkstationForm from './WorkstationForm'
 
 type LifeState = 'covered' | 'lapsed' | 'replace' | 'excepted' | 'unknown' | 'retired'
 const LIFE_COLOR: Record<LifeState, string> = {
@@ -57,13 +58,14 @@ function lifeShort(w: WorkstationRecord, life: LifeState) {
 /**
  * Load live workstations and options, then display the selected site and matching records.
  */
-export default function Inventory({ active, openTag, onOpenTag }: {
+export default function Inventory({ active, openTag, onOpenTag, catalogueRevision }: {
   active: boolean
   openTag: string | null
   onOpenTag: (tag: string | null) => void
+  catalogueRevision: number
 }) {
-  const inventory = useApiRead<WorkstationRecord[]>('/api/workstations')
-  const options = useApiRead<WorkstationOptions>('/api/workstation-options')
+  const inventory = useApiRead<WorkstationRecord[]>('/api/workstations', catalogueRevision)
+  const options = useApiRead<WorkstationOptions>('/api/workstation-options', catalogueRevision)
   const { sites, departments, statuses } = options.state.phase === 'ready'
     ? options.state.data : { sites: [], departments: [], statuses: [] }
   const today = toISO(new Date())
@@ -88,7 +90,22 @@ export default function Inventory({ active, openTag, onOpenTag }: {
   const [location_, setLocation] = useState<string | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'name', dir: 1 })
   const [showFilters, setShowFilters] = useState(false)
+  const [creating, setCreating] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+
+  /**
+   * Show the saved workstation and clear filters that could hide it.
+   */
+  function showCreated(record: WorkstationRecord) {
+    setCreating(false)
+    setSiteId(record.site.id)
+    setStatus(null)
+    setDeptId(null)
+    setLocation(null)
+    setQuery(record.serviceTag)
+    onOpenTag(record.serviceTag)
+    inventory.retry()
+  }
 
   const inSite = useMemo(() => (siteId ? rows.filter((r) => r.w.site.id === siteId) : rows), [rows, siteId])
 
@@ -214,8 +231,18 @@ export default function Inventory({ active, openTag, onOpenTag }: {
       <section className="list flex min-w-0 flex-1 flex-col bg-sheet" aria-label="Workstations">
         <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3">
           <h1 className="text-2xl font-semibold">Workstations</h1>
-          <button className="btn btn-quiet text-ink-2" disabled={inventory.state.phase !== 'ready'} onClick={exportCsv} title="Download the current list as a CSV file Excel can open"><Download size={15} />Export</button>
+          <div className="flex gap-2">
+            <button className="btn btn-quiet text-ink-2" disabled={inventory.state.phase !== 'ready'} onClick={exportCsv} title="Download the current list as a CSV file Excel can open"><Download size={15} />Export</button>
+            <button type="button" className="btn" disabled={!sites.some((site) => site.active) || creating} onClick={() => setCreating(true)}>Add workstation</button>
+          </div>
         </div>
+
+        {creating && options.state.phase === 'ready' && (
+          <section className="max-h-[50%] flex-none overflow-y-auto border-b border-rule px-5 py-4">
+            <h2 className="mb-3 text-lg font-semibold">Add workstation</h2>
+            <WorkstationForm options={options.state.data} siteId={sites.find((site) => site.id === siteId && site.active)?.id} onSaved={showCreated} onCancel={() => setCreating(false)} />
+          </section>
+        )}
 
         {options.state.phase === 'error' && <div className="flex items-center gap-3 px-5 pb-3" role="alert">
           <span>Site and department choices could not load. {options.state.message}</span>
@@ -377,6 +404,8 @@ export default function Inventory({ active, openTag, onOpenTag }: {
         <Detail
           key={openTag}
           tag={openTag}
+          options={options.state.phase === 'ready' ? options.state.data : undefined}
+          onSaved={inventory.retry}
           onClose={() => onOpenTag(null)}
           position={selectedIndex >= 0 ? `${selectedIndex + 1} of ${list.length.toLocaleString()}` : null}
           onStep={selectedIndex >= 0 ? move : undefined}

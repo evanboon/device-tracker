@@ -2,7 +2,9 @@
 
 import express from "express";
 import helmet from "helmet";
+import { catalogueRouter } from "./catalogue/router.js";
 import { pool } from "./db/pool.js";
+import { warrantyRouter } from "./warranties/router.js";
 import { workstationRouter } from "./workstations/router.js";
 
 export const app = express();
@@ -48,9 +50,10 @@ app.get("/api/health/db", async (req, res) => {
     }
 });
 
-// The workstation router defines paths relative to /api and runs after
-// JSON parsing so its POST handler receives the decoded request body.
+// Mount API routers after JSON parsing so write handlers receive decoded bodies.
 app.use("/api", workstationRouter);
+app.use("/api", catalogueRouter);
+app.use("/api", warrantyRouter);
 
 
 /**

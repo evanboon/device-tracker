@@ -7,8 +7,10 @@ import {
     listWorkstations, sortColumns, updateWorkstation,
 } from "./queries.js";
 import {
-    InvalidField, readCreateBody, readId, readPatchBody, readStatus, readTag, readText,
+    readCreateBody, readPatchBody, readStatus,
 } from "./validation.js";
+
+import { InvalidField, readId, readTag, readText } from "../http/validation.js";
 
 export const workstationRouter = Router();
 
