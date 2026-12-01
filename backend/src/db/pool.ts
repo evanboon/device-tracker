@@ -1,3 +1,5 @@
+// Create and configure the shared PostgreSQL connection pool.
+
 import pg from "pg";
 import { env } from "../config/env.js";
 

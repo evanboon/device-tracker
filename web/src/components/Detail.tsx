@@ -1,54 +1,46 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, Lock, X } from 'lucide-react'
-import { LIFE_LABEL, LOCATIONS, STATUSES, fmtDate, fmtRelative, type Workstation } from '../data'
-import { useStore, type Row } from '../store'
-import { Code, Dialog, Field } from './ui'
-import { LIFE_COLOR, LifeTrack } from './Lifecycle'
+/* Read one workstation and its history by service tag. */
 
-type Draft = Pick<Workstation, 'name' | 'user' | 'siteId' | 'deptId' | 'status' | 'location' | 'modelId' | 'po' | 'lastImaged' | 'warrantyExpiry'>
-const draftOf = (w: Workstation): Draft => ({
-  name: w.name, user: w.user, siteId: w.siteId, deptId: w.deptId, status: w.status, location: w.location,
-  modelId: w.modelId, po: w.po, lastImaged: w.lastImaged, warrantyExpiry: w.warrantyExpiry,
-})
+import { useEffect, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { useApiRead, type HistoryRecord, type WorkstationRecord } from '../api'
+import { fmtDate } from '../dates'
+import { Code } from './ui'
 
-export default function Detail({ row, onClose, position, onStep }: { row: Row; onClose: () => void; position: string | null; onStep?: (d: number) => void }) {
-  const { w } = row
-  const { role, sites, departments, models, rows, update, restore, setException, notify } = useStore()
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState<Draft>(() => draftOf(w))
-  const [retiring, setRetiring] = useState(false)
-  const [holding, setHolding] = useState(false)
-  const [holdReason, setHoldReason] = useState('')
-  const admin = role === 'Admin'
+const fieldLabels: Record<string, string> = {
+  workstation_name: 'Workstation name',
+  centre_id: 'Site',
+  department_id: 'Department',
+  assigned_user: 'Assigned user',
+  primary_user: 'Primary user',
+  status: 'Status',
+  work_location: 'Work location',
+  po_number: 'Purchase order',
+  notes: 'Notes',
+}
+
+/**
+ * Load a workstation and its history independently so one failure does not block the other.
+ */
+export default function Detail({ tag, onClose, position, onStep }: {
+  tag: string
+  onClose: () => void
+  position: string | null
+  onStep?: (direction: number) => void
+}) {
+  const path = `/api/workstations/${encodeURIComponent(tag)}`
+  const detail = useApiRead<WorkstationRecord>(path)
+  const history = useApiRead<HistoryRecord[]>(`${path}/history`)
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !editing) onClose()
+    /**
+     * Close the detail panel when Escape has not already been handled.
+     */
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [editing, onClose])
-
-  const nameTaken = !!draft.name && rows.some((r) => r.w.tag !== w.tag && r.w.status !== 'Retired' && r.w.name === draft.name)
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }))
-  const text = (k: 'name' | 'user' | 'po') => (
-    <input className="input" value={draft[k] ?? ''} onChange={(e) => set(k, e.target.value.trim() ? e.target.value : null)} aria-invalid={k === 'name' && nameTaken} />
-  )
-
-  const save = () => {
-    const before = w
-    const n = update(w.tag, { ...draft, name: draft.name?.trim() || null, user: draft.user?.trim() || null })
-    setEditing(false)
-    if (n) notify(`Saved ${n} change${n === 1 ? '' : 's'} to ${w.name ?? w.tag}`, () => restore(before))
-  }
-  const retire = () => {
-    const before = w
-    update(w.tag, { status: 'Retired', user: null, location: null })
-    setRetiring(false)
-    notify(`Retired ${w.name ?? w.tag}`, () => restore(before))
-  }
-
-  const previousNames = [...new Set(w.history.filter((h) => h.field === 'Workstation name' && h.from).map((h) => h.from!))]
+  }, [onClose])
 
   return (
     <>
@@ -62,211 +54,114 @@ export default function Detail({ row, onClose, position, onStep }: { row: Row; o
               <button className="btn btn-quiet btn-sm" onClick={() => onStep(1)} aria-label="Next workstation"><ChevronDown size={16} /></button>
             </>
           )}
-          <button className={`btn btn-quiet btn-sm ${position ? '' : 'ml-auto'}`} onClick={onClose} aria-label="Close details"><X size={16} /></button>
+          <button className="btn btn-quiet btn-sm ml-auto" onClick={onClose} aria-label="Close details"><X size={16} /></button>
         </div>
-
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="px-5 pt-4 pb-5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2><Code className="text-2xl leading-tight font-bold break-all">{w.name ?? 'Unnamed'}</Code></h2>
-                <p className="mt-0.5 text-ink-2">Service tag <Code className="font-semibold text-ink">{w.tag}</Code></p>
-              </div>
-              {!editing && (
-                <button className="btn flex-none" onClick={() => { setDraft(draftOf(w)); setEditing(true) }}>Edit</button>
-              )}
+          {detail.state.phase === 'loading' && <p className="p-5" role="status">Loading workstation {tag}…</p>}
+          {detail.state.phase === 'error' && (
+            <div className="p-5" role="alert">
+              <p>{detail.state.message}</p>
+              <button className="btn mt-3" onClick={detail.retry}>Retry details</button>
             </div>
-
-            {row.review.length > 0 && (
-              <div className="mt-4 rounded-md bg-review-wash px-3.5 py-3">
-                <p className="font-semibold text-[#8f2d1b]">Needs review</p>
-                <ul className="mt-1 space-y-1.5">
-                  {row.review.map((r) => (
-                    <li key={r.code}>{r.text} <span className="text-ink-2">{r.fix}</span></li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {/* Lifecycle */}
-            <div className="mt-5">
-              <div className="flex items-center gap-2 font-semibold">
-                <span className="swatch" style={{ background: LIFE_COLOR[row.life] }} />
-                {LIFE_LABEL[row.life]}
-              </div>
-              <div className="mt-1 h-9"><LifeTrack w={w} state={row.life} large /></div>
-              <dl className="mt-2 grid grid-cols-2 gap-x-4">
-                <div>
-                  <dt className="text-sm text-ink-2">Warranty ends</dt>
-                  <dd className="tnum font-medium">{fmtDate(w.warrantyExpiry)}</dd>
-                  {w.warrantyExpiry && <dd className="text-sm text-ink-2">{fmtRelative(w.warrantyExpiry)}{w.warrantyManual ? ', entered by hand' : ''}</dd>}
-                </div>
-                <div>
-                  <dt className="text-sm text-ink-2">Replacement eligible</dt>
-                  <dd className="tnum font-medium">{fmtDate(w.eligibleDate)}</dd>
-                  <dd className="flex items-center gap-1 text-sm text-ink-2"><Lock size={11} />Calculated: 1 year after warranty</dd>
-                </div>
-              </dl>
-              {w.exception ? (
-                <div className="mt-3 rounded-md bg-replace-wash px-3.5 py-3">
-                  <p className="font-semibold">Replacement on hold</p>
-                  <p className="mt-0.5">{w.exception.reason}</p>
-                  <p className="mt-1 text-sm text-ink-2">Added by {w.exception.addedBy} on {fmtDate(w.exception.dateFlagged)}</p>
-                  {admin && <button className="btn btn-sm mt-2" onClick={() => { setException(w.tag, null); notify('Removed the replacement hold') }}>Remove hold</button>}
-                </div>
-              ) : (
-                row.life === 'replace' && (
-                  <button className="btn btn-sm mt-3" disabled={!admin} title={admin ? undefined : 'Only admins can put a replacement on hold'} onClick={() => setHolding(true)}>
-                    {!admin && <Lock size={12} />}Put replacement on hold
-                  </button>
-                )
-              )}
-            </div>
-          </div>
-
-          {/* Fields */}
-          <div className="border-t border-rule-2 px-5 py-4">
-            {editing ? (
-              <form className="grid grid-cols-2 gap-x-3 gap-y-3" onSubmit={(e) => { e.preventDefault(); if (!nameTaken) save() }}>
-                <div className="col-span-2">
-                  <Field label="Workstation name" error={nameTaken ? `${draft.name} is already in use. Names must be unique.` : null}>{text('name')}</Field>
-                </div>
-                <div className="col-span-2"><Field label="Primary user">{text('user')}</Field></div>
-                <Field label="Site" required>
-                  <select className="input" value={draft.siteId} onChange={(e) => set('siteId', Number(e.target.value))}>
-                    {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
-                </Field>
-                <Field label="Department">
-                  <select className="input" value={draft.deptId ?? ''} onChange={(e) => set('deptId', e.target.value ? Number(e.target.value) : null)}>
-                    <option value="">None</option>
-                    {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                  </select>
-                </Field>
-                <Field label="Status" required>
-                  <select className="input" value={draft.status} onChange={(e) => set('status', e.target.value as Draft['status'])}>
-                    {STATUSES.map((s) => <option key={s}>{s}</option>)}
-                  </select>
-                </Field>
-                <Field label="Work location">
-                  <select className="input" value={draft.location ?? ''} onChange={(e) => set('location', e.target.value || null)}>
-                    <option value="">Not set</option>
-                    {LOCATIONS.map((l) => <option key={l}>{l}</option>)}
-                  </select>
-                </Field>
-                <div className="col-span-2">
-                  <Field label="Model">
-                    <select className="input" value={draft.modelId ?? ''} onChange={(e) => set('modelId', e.target.value ? Number(e.target.value) : null)}>
-                      <option value="">Not set</option>
-                      {models.map((m) => <option key={m.id} value={m.id}>{m.manufacturer} {m.name}</option>)}
-                    </select>
-                  </Field>
-                </div>
-                <Field label="Purchase order">{text('po')}</Field>
-                <Field label="Last imaged">
-                  <input type="date" className="input" value={draft.lastImaged ?? ''} onChange={(e) => set('lastImaged', e.target.value || null)} />
-                </Field>
-                <div className="col-span-2">
-                  <Field label="Warranty ends" hint={admin ? 'Replacement date updates to match' : undefined}>
-                    <input type="date" className="input disabled:bg-chassis disabled:text-ink-2" disabled={!admin} value={draft.warrantyExpiry ?? ''} onChange={(e) => set('warrantyExpiry', e.target.value || null)} />
-                  </Field>
-                  {!admin && <p className="mt-1 flex items-center gap-1 text-sm text-ink-2"><Lock size={11} />Only admins can change warranty dates.</p>}
-                </div>
-                <p className="col-span-2 flex items-start gap-1.5 text-sm text-ink-2">
-                  <Lock size={12} className="mt-0.5 flex-none" />
-                  Service tag, operating system and last sign-in come from imports, and the replacement date is calculated. They can't be edited here.
-                </p>
-                <div className="col-span-2 flex gap-2 pt-1">
-                  <button type="submit" className="btn btn-primary" disabled={nameTaken}>Save changes</button>
-                  <button type="button" className="btn" onClick={() => setEditing(false)}>Cancel</button>
-                </div>
-              </form>
-            ) : (
-              <dl className="grid grid-cols-[116px_minmax(0,1fr)] gap-x-3 gap-y-2">
-                <Item label="Primary user">{w.user ?? <Empty>Unassigned</Empty>}</Item>
-                <Item label="Site">{row.site?.name}</Item>
-                <Item label="Department">{row.dept?.name ?? <Empty>None</Empty>}</Item>
-                <Item label="Status">{w.status}</Item>
-                <Item label="Work location">{w.location ?? <Empty>Not set</Empty>}</Item>
-                <Item label="Model">{row.modelLabel || <Empty>Not set</Empty>}</Item>
-                <Item label="Purchase order">{w.po ? <Code>{w.po}</Code> : <Empty>Not set</Empty>}</Item>
-                <Item label="Last imaged">{fmtDate(w.lastImaged)}</Item>
-                <Item label="Operating system" locked="Imported">{w.os}</Item>
-                <Item label="Last sign-in" locked="Imported">{w.lastLogin ? `${fmtDate(w.lastLogin)} (${fmtRelative(w.lastLogin)})` : <Empty>Never</Empty>}</Item>
-              </dl>
-            )}
-          </div>
-
-          {/* History */}
-          <div className="border-t border-rule-2 px-5 py-4">
-            <h3 className="font-semibold">History</h3>
-            {previousNames.length > 0 && (
-              <p className="mt-1 text-ink-2">Previously named {previousNames.map((n, i) => <span key={n}>{i > 0 && ', '}<Code className="text-ink">{n}</Code></span>)}</p>
-            )}
-            <ol className="mt-3 space-y-3 border-l border-rule pl-4">
-              {w.history.map((h, i) => (
-                <li key={i} className="relative">
-                  <span className="absolute top-[7px] -left-[20.5px] size-2 rounded-full bg-ink-3 ring-2 ring-sheet" />
-                  <p>
-                    {h.field === 'Record' ? h.to : (
-                      <>
-                        <span className="font-medium">{h.field}</span>{' '}
-                        {h.from && h.to ? <>changed from {h.from} to <span className="font-medium">{h.to}</span></> : h.to ? <>set to <span className="font-medium">{h.to}</span></> : <>cleared (was {h.from})</>}
-                      </>
-                    )}
-                  </p>
-                  <p className="text-sm text-ink-2">{fmtDate(h.at)}, by {h.by}{h.source !== 'Import' || h.by !== 'Workbook import' ? `, ${h.source.toLowerCase()}` : ''}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
-
-          {w.status !== 'Retired' && !editing && (
-            <div className="border-t border-rule-2 px-5 py-4">
-              <button className="btn btn-danger" onClick={() => setRetiring(true)}>Retire workstation</button>
-              <p className="mt-1.5 text-sm text-ink-2">Retiring keeps the record and its history. Nothing is deleted.</p>
-            </div>
+          )}
+          {detail.state.phase === 'ready' && (
+            <>
+              <RecordFields record={detail.state.data} />
+              <section className="border-t border-rule-2 px-5 py-4">
+                <h3 className="font-semibold">History</h3>
+                {history.state.phase === 'loading' && <p className="mt-2" role="status">Loading history…</p>}
+                {history.state.phase === 'error' && (
+                  <div className="mt-2" role="alert">
+                    <p>{history.state.message}</p>
+                    <button className="btn mt-3" onClick={history.retry}>Retry history</button>
+                  </div>
+                )}
+                {history.state.phase === 'ready' && <History entries={history.state.data} />}
+              </section>
+            </>
           )}
         </div>
       </aside>
-
-      {retiring && (
-        <Dialog title={`Retire ${w.name ?? w.tag}?`} onClose={() => setRetiring(false)} width={440}>
-          <div className="px-5 py-4">
-            <p>It leaves the in-service counts and {w.user ? `${w.user} is unassigned` : 'stays unassigned'}. The record and its history stay under Retired, and you can undo this.</p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button className="btn" onClick={() => setRetiring(false)}>Cancel</button>
-              <button className="btn btn-primary" data-autofocus onClick={retire}>Retire workstation</button>
-            </div>
-          </div>
-        </Dialog>
-      )}
-      {holding && (
-        <Dialog title="Put replacement on hold" onClose={() => setHolding(false)} width={460}>
-          <form className="px-5 py-4" onSubmit={(e) => { e.preventDefault(); setException(w.tag, holdReason.trim()); setHolding(false); notify('Put replacement on hold') }}>
-            <Field label="Reason" hint="Shown to everyone on this record">
-              <textarea className="input" rows={3} value={holdReason} onChange={(e) => setHoldReason(e.target.value)} required />
-            </Field>
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" className="btn" onClick={() => setHolding(false)}>Cancel</button>
-              <button className="btn btn-primary" disabled={!holdReason.trim()}>Put on hold</button>
-            </div>
-          </form>
-        </Dialog>
-      )}
     </>
   )
 }
 
-function Item({ label, children, locked }: { label: string; children: ReactNode; locked?: string }) {
+/**
+ * Display stored details and keep assigned and system-reported users distinct.
+ */
+function RecordFields({ record: w }: { record: WorkstationRecord }) {
+  return (
+    <>
+      <div className="px-5 pt-4 pb-5">
+        <h2><Code className="text-2xl leading-tight font-bold break-all">{w.name ?? 'Unnamed workstation'}</Code></h2>
+        <p className="mt-0.5 text-ink-2">Service tag <Code className="font-semibold text-ink">{w.serviceTag}</Code></p>
+      </div>
+      <dl className="grid grid-cols-[136px_minmax(0,1fr)] gap-x-3 gap-y-2 border-t border-rule-2 px-5 py-4">
+        <Item label="Status">{w.status}</Item>
+        <Item label="Assigned user">{w.assignedUser ?? 'Unassigned'}</Item>
+        <Item label="Primary user">{w.primaryUser ?? 'Not reported'}</Item>
+        <Item label="Site">{w.site.name}</Item>
+        <Item label="Department">{w.department?.name}</Item>
+        <Item label="Work location">{w.location}</Item>
+        <Item label="Model">{w.model && `${w.model.manufacturer} ${w.model.name}`}</Item>
+        <Item label="Purchase order">{w.purchaseOrder}</Item>
+        <Item label="Notes">{w.notes}</Item>
+        <Item label="Last imaged">{fmtDate(w.lastImagedDate)}</Item>
+        <Item label="Operating system">{w.osVersion}</Item>
+        <Item label="Last sign-in">{fmtDate(w.lastLoginDate)}</Item>
+        <Item label="Warranty ends">{fmtDate(w.warranty?.expiry ?? null)}{w.warranty?.manuallyPopulated && ' (manual entry)'}</Item>
+        <Item label="Replacement eligible">{fmtDate(w.warranty?.eligibleDate ?? null)}</Item>
+        {w.replacementException && (
+          <Item label="Replacement hold">{w.replacementException.reason}</Item>
+        )}
+      </dl>
+    </>
+  )
+}
+
+/**
+ * Render field changes and older snapshots in the order supplied by the API.
+ */
+function History({ entries }: { entries: HistoryRecord[] }) {
+  if (!entries.length) return <p className="mt-2 text-ink-2">No history recorded.</p>
+  return (
+    <ol className="mt-3 space-y-3 border-l border-rule pl-4">
+      {entries.map((entry) => (
+        <li key={entry.id}>
+          {entry.field === null ? (
+            <>
+              <p className="font-medium">Previous snapshot</p>
+              <p className="text-ink-2">{[
+                entry.previousSnapshot?.name,
+                entry.previousSnapshot?.primaryUser,
+                entry.previousSnapshot?.status,
+                entry.previousSnapshot?.location,
+              ].filter(Boolean).join(' · ') || 'No values recorded'}</p>
+            </>
+          ) : (
+            <p className="wrap-break-word">
+              <span className="font-medium">{fieldLabels[entry.field] ?? entry.field}</span>{' '}
+              changed from {entry.oldSiteName ?? entry.oldValue ?? 'not set'} to {entry.newSiteName ?? entry.newValue ?? 'not set'}
+            </p>
+          )}
+          <p className="text-sm text-ink-2">
+            <time dateTime={entry.changedAt}>{fmtDate(entry.changedAt)} {entry.changedAt.slice(11, 19)}</time>
+            {entry.actor && ` · ${entry.actor}`}{entry.source && ` · ${entry.source}`}
+          </p>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/**
+ * Render a label and value with a placeholder when the value is absent.
+ */
+function Item({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
       <dt className="text-ink-2">{label}</dt>
-      <dd className="min-w-0">
-        {children}
-        {locked && <span className="ml-2 inline-flex items-center gap-1 text-sm text-ink-3" title={`${locked}. Can't be edited here.`}><Lock size={11} />{locked}</span>}
-      </dd>
+      <dd className="min-w-0 wrap-break-word whitespace-pre-wrap">{children ?? <span className="text-ink-3">Not set</span>}</dd>
     </>
   )
 }
-const Empty = ({ children }: { children: ReactNode }) => <span className="text-ink-3">{children}</span>

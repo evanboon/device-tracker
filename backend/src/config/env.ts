@@ -1,3 +1,8 @@
+// Read and validate the backend environment settings.
+
+/**
+ * Read a required environment variable and reject missing or blank values.
+ */
 function required(name: string): string {
     const value = process.env[name];
 
@@ -8,6 +13,9 @@ function required(name: string): string {
     return value;
 }
 
+/**
+ * Read an environment variable as a valid TCP port number.
+ */
 function readPort(name: string): number {
     const value = Number(required(name));
 
