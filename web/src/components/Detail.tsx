@@ -1,10 +1,11 @@
 /* Read one workstation and its history by service tag. */
 
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
-import { useApiRead, type HistoryRecord, type WorkstationRecord } from '../api'
+import { useApiRead, type HistoryRecord, type WorkstationOptions, type WorkstationRecord } from '../api'
 import { fmtDate } from '../dates'
 import { Code } from './ui'
+import WorkstationForm from './WorkstationForm'
 
 const fieldLabels: Record<string, string> = {
   workstation_name: 'Workstation name',
@@ -21,8 +22,10 @@ const fieldLabels: Record<string, string> = {
 /**
  * Load a workstation and its history independently so one failure does not block the other.
  */
-export default function Detail({ tag, onClose, position, onStep }: {
+export default function Detail({ tag, options, onSaved, onClose, position, onStep }: {
   tag: string
+  options: WorkstationOptions | undefined
+  onSaved: () => void
   onClose: () => void
   position: string | null
   onStep?: (direction: number) => void
@@ -30,31 +33,42 @@ export default function Detail({ tag, onClose, position, onStep }: {
   const path = `/api/workstations/${encodeURIComponent(tag)}`
   const detail = useApiRead<WorkstationRecord>(path)
   const history = useApiRead<HistoryRecord[]>(`${path}/history`)
+  const [editing, setEditing] = useState(false)
+
+  /**
+   * Refresh the record, its audit history, and inventory after a confirmed save.
+   */
+  function refreshAfterSave() {
+    setEditing(false)
+    detail.retry()
+    history.retry()
+    onSaved()
+  }
 
   useEffect(() => {
     /**
      * Close the detail panel when Escape has not already been handled.
      */
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
+      if (!editing && event.key === 'Escape' && !event.defaultPrevented) onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [editing, onClose])
 
   return (
     <>
-      <div className="fixed inset-0 z-30 bg-ink/30 xl:hidden" onClick={onClose} />
+      <div className="fixed inset-0 z-30 bg-ink/30 xl:hidden" onClick={editing ? undefined : onClose} />
       <aside aria-label="Workstation details" className="sheet-in fixed inset-y-0 right-0 z-40 flex w-full max-w-[440px] flex-col border-l border-rule bg-sheet xl:static xl:z-auto xl:w-[420px] xl:flex-none">
         <div className="flex flex-none items-center gap-1 border-b border-rule-2 py-2 pr-2 pl-5">
           {position && <span className="tnum mr-auto text-sm text-ink-2">{position}</span>}
-          {onStep && (
+          {onStep && !editing && (
             <>
               <button className="btn btn-quiet btn-sm" onClick={() => onStep(-1)} aria-label="Previous workstation"><ChevronUp size={16} /></button>
               <button className="btn btn-quiet btn-sm" onClick={() => onStep(1)} aria-label="Next workstation"><ChevronDown size={16} /></button>
             </>
           )}
-          <button className="btn btn-quiet btn-sm ml-auto" onClick={onClose} aria-label="Close details"><X size={16} /></button>
+          <button className="btn btn-quiet btn-sm ml-auto" disabled={editing} onClick={onClose} aria-label="Close details"><X size={16} /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {detail.state.phase === 'loading' && <p className="p-5" role="status">Loading workstation {tag}…</p>}
@@ -67,6 +81,16 @@ export default function Detail({ tag, onClose, position, onStep }: {
           {detail.state.phase === 'ready' && (
             <>
               <RecordFields record={detail.state.data} />
+              <section className="border-t border-rule-2 px-5 py-4">
+                {editing && options ? (
+                  <>
+                    <h3 className="mb-3 font-semibold">Edit workstation</h3>
+                    <WorkstationForm options={options} record={detail.state.data} onSaved={refreshAfterSave} onCancel={() => setEditing(false)} />
+                  </>
+                ) : (
+                  <button type="button" className="btn" disabled={!options} onClick={() => setEditing(true)}>Edit workstation</button>
+                )}
+              </section>
               <section className="border-t border-rule-2 px-5 py-4">
                 <h3 className="font-semibold">History</h3>
                 {history.state.phase === 'loading' && <p className="mt-2" role="status">Loading history…</p>}

@@ -2,7 +2,7 @@
 
 Device Tracker is an IT inventory application. It is designed to replace the Excel inventory workbook with a PostgreSQL database and a web interface.
 
-The web inventory reads through the Express API. Import, Ask, and Sites and lists are placeholder pages.
+The web inventory reads through the Express API. Sites and lists uses the catalogue API for maintenance. Import and Ask are placeholder pages.
 
 ## Project layout
 
@@ -11,7 +11,7 @@ The web inventory reads through the Express API. Import, Ask, and Sites and list
 | `database/schema.sql` | Base PostgreSQL 17 schema. Apply the workstation migration below for the current fields and history trigger. |
 | `database/seed.sql` | Fictional sample data for local development. |
 | `backend/` | Express and TypeScript backend with a PostgreSQL connection pool. |
-| `web/` | React, Tailwind CSS, and Vite frontend for live, read-only inventory. |
+| `web/` | React, Tailwind CSS, and Vite frontend for live inventory and catalogue maintenance. |
 
 ## Load the database
 
@@ -22,7 +22,41 @@ createdb device_tracker
 psql -v ON_ERROR_STOP=1 -d device_tracker \
   -f database/schema.sql \
   -f database/seed.sql \
-  -f database/migrations/001_workstation_fields_and_history.sql
+  -f database/migrations/001_workstation_fields_and_history.sql \
+  -f database/migrations/002_standalone_warranty_records.sql
+```
+
+### Backend database permissions
+
+Express connects to `device_tracker` as `device_tracker_app`. The app role can connect to the database, use the `public` schema, read and write rows, and use sequences to generate IDs. The `admin` role owns the database objects and runs schema migrations.
+
+To reproduce the app grants, open the pgAdmin Query Tool for `device_tracker` as `admin` after the app role has been created. The first set covers existing objects. The default privileges cover future tables and sequences created by `admin`. If another role runs migrations, configure defaults for that role as well.
+
+```sql
+BEGIN;
+
+GRANT CONNECT ON DATABASE device_tracker TO device_tracker_app;
+GRANT USAGE ON SCHEMA public TO device_tracker_app;
+
+GRANT SELECT, INSERT, UPDATE, DELETE
+    ON ALL TABLES IN SCHEMA public TO device_tracker_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO device_tracker_app;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE admin IN SCHEMA public
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO device_tracker_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE admin IN SCHEMA public
+    GRANT USAGE ON SEQUENCES TO device_tracker_app;
+
+COMMIT;
+```
+
+These grants cover data access. Schema ownership, schema creation, and table truncation are outside the app role's grant set. Row-level `DELETE` permission does not create a delete API endpoint.
+
+To make workstation history append-only for the app role, apply this exception after the broad table grants. History queries still use `SELECT`, and the trigger still uses `INSERT`.
+
+```sql
+REVOKE UPDATE, DELETE ON TABLE public.workstation_history
+FROM device_tracker_app;
 ```
 
 ## Run the backend

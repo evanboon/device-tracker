@@ -1,6 +1,7 @@
 /* Workstation DB Queries */
 
 import { pool } from "../db/pool.js";
+import { InvalidField } from "../http/validation.js";
 
 // Keep these choices aligned with PostgreSQL's chk_workstation_status.
 // The options route returns this list and the request validator uses it.
@@ -112,7 +113,11 @@ export async function createWorkstation(input: NewWorkstation) {
         WITH inserted AS (
             INSERT INTO public.workstation (
                 service_tag, centre_id, status, department_id, assigned_user, work_location, po_number, notes
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            )
+            SELECT $1, centre_id, $3, $4, $5, $6, $7, $8
+            FROM public.member_centre
+            WHERE centre_id = $2 AND is_active
+            FOR SHARE
             RETURNING *
         )
         SELECT ${columns} FROM inserted w ${joins}
@@ -120,6 +125,11 @@ export async function createWorkstation(input: NewWorkstation) {
         input.serviceTag, input.siteId, input.status, input.departmentId,
         input.assignedUser, input.location, input.purchaseOrder, input.notes,
     ]);
+    // The site row lock prevents deactivation between the eligibility check
+    // and the insert. A missing or inactive site produces no inserted row.
+    if (result.rows[0] === undefined) {
+        throw new InvalidField("siteId", "Choose an existing, active site.");
+    }
     return result.rows[0];
 }
 
@@ -186,6 +196,27 @@ export async function updateWorkstation(serviceTag: string, patch: WorkstationPa
     let discardClient = false;
     try {
         await client.query("BEGIN");
+        if (patch.siteId !== undefined) {
+            // Serialize two transfers of this workstation before deciding
+            // whether this is a new assignment. Existing inactive assignments
+            // can be saved unchanged or transferred to an active site.
+            const current = await client.query<{ centre_id: number }>(
+                "SELECT centre_id FROM public.workstation WHERE service_tag = $1 FOR UPDATE", [serviceTag],
+            );
+            if (!current.rows[0]) {
+                await client.query("COMMIT");
+                return undefined;
+            }
+            if (current.rows[0].centre_id !== patch.siteId) {
+                // FOR SHARE conflicts with changes to is_active until commit.
+                const destination = await client.query(
+                    "SELECT 1 FROM public.member_centre WHERE centre_id = $1 AND is_active FOR SHARE", [patch.siteId],
+                );
+                if (!destination.rowCount) {
+                    throw new InvalidField("siteId", "Choose an existing, active site.");
+                }
+            }
+        }
         await client.query("SELECT set_config('app.change_source', 'Manual edit', true), set_config('app.user_name', '', true)");
         const result = await client.query(`
             WITH updated AS (

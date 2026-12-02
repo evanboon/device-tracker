@@ -12,6 +12,13 @@ The backend uses JSON. The local examples assume the server is running at `http:
 | GET | `/api/workstations/:serviceTag` | Read one workstation and its related details. |
 | PATCH | `/api/workstations/:serviceTag` | Update one or more manual fields. |
 | GET | `/api/workstations/:serviceTag/history` | Read the workstation's change history. |
+| GET | `/api/sites`, `/api/departments`, `/api/models` | List catalogue records. |
+| GET | `/api/sites/:id`, `/api/departments/:id`, `/api/models/:id` | Read one catalogue record. |
+| POST | `/api/sites`, `/api/departments`, `/api/models` | Create a catalogue record. |
+| PATCH | `/api/sites/:id`, `/api/departments/:id`, `/api/models/:id` | Update supplied catalogue fields. |
+| GET | `/api/warranties` | List warranties, including service tags awaiting a workstation. |
+| POST | `/api/warranties` | Record a warranty by service tag. |
+| PATCH | `/api/warranties/:serviceTag` | Correct the warranty expiry. |
 
 ## Health and lookup choices
 
@@ -32,7 +39,7 @@ The backend uses JSON. The local examples assume the server is running at `http:
 | `purchaseOrder` | Optional text up to 50 characters. | Optional text up to 50 characters or `null`. |
 | `notes` | Optional text. | Optional text or `null`. |
 
-IDs in JSON bodies are positive integers. Text is trimmed and blank optional text is stored as `null`. Service tags preserve case. Use the exact case and URL-encode the tag when putting it in a path.
+IDs in JSON bodies are positive integers. Creating a workstation or transferring it to another site requires an active site. Text is trimmed and blank optional text is stored as `null`. Service tags preserve case. Use the exact case and URL-encode the tag when putting it in a path.
 
 POST returns `201` with the saved workstation and a `Location` header for its detail route. A duplicate service tag returns `409`.
 
@@ -89,3 +96,47 @@ curl -sS "$base/workstations/PASS1-SPARE/history"
 ```
 
 Validation errors return `400` with an `error` message and a `field` when the problem is tied to a specific input. Oversized JSON returns `413`. Unexpected errors return `500` with a generic message.
+
+## Maintain sites, departments, and models
+
+Collection GET routes return arrays. Sites and departments are ordered by name, and models are ordered by manufacturer and then name. Item GET routes return one record by positive integer ID.
+
+| Resource | Fields accepted in POST and PATCH | Read-only response fields |
+| --- | --- | --- |
+| Sites | `name` (50 characters), `code` (10), nullable `city` (100), nullable `provinceState` (50), and boolean `active` | `id` |
+| Departments | `name` (50 characters) | `id` |
+| Models | `manufacturer` (50 characters) and `name` (50) | `id` |
+
+POST requires the site name and code, department name, or model manufacturer and name. A new site defaults to active. POST returns `201` with the saved record and an item URL in the `Location` header. PATCH requires at least one editable field and returns `200` with the updated record. An omitted field retains its value. Use `null` to clear a city's or province/state's value. Leading and trailing whitespace is trimmed and case is preserved.
+
+Unknown fields, invalid values, and invalid IDs return `400`. Missing item IDs return `404`. Duplicate site names or codes, department names, and model names return `409` with the conflicting field. The existing database constraints compare these values case-sensitively and enforce model-name uniqueness across manufacturers.
+
+Sites can be deactivated or reactivated using PATCH. Inactive sites continue to appear in the catalogue, workstation options, and existing inventory. They cannot receive new workstation assignments. Workstations already there can still be edited, keep the same site, or transfer to an active site. Catalogue edits retain IDs, so existing workstation references keep working and display updated labels. The catalogue routes expose GET, POST, and PATCH.
+
+Catalogue writes and site assignment checks use the [backend database permissions](README.md#backend-database-permissions).
+
+## Maintain warranty data
+
+`GET /api/warranties` returns a list sorted by service tag. Each record has `serviceTag` (the serial number) and `warrantyExpiry` (the warranty end date). A legacy record can have a null expiry.
+
+`POST /api/warranties` accepts both fields and returns `201` with the saved record. The tag does not need to exist in inventory. Duplicate tags return `409` with `field: "serviceTag"`. Leading and trailing whitespace is trimmed from tags, and matching preserves case.
+
+`PATCH /api/warranties/:serviceTag` accepts only `warrantyExpiry` and returns `200` with the saved record. Use the exact tag case and URL-encode special characters. A missing warranty returns `404`. Both write routes require a real calendar date in `YYYY-MM-DD` format and return `400` for invalid dates and unsupported fields.
+
+New entries are marked manual. A change to the expiry also marks the entry manual and clears the stored replacement eligibility date. Saving the same expiry preserves eligibility and the previous source flag. A later workstation with the same tag automatically shows its warranty in inventory and details.
+
+Apply [migration 002](database/migrations/002_standalone_warranty_records.sql) before using the warranty-first workflow.
+
+## Planned backend routes
+
+The current workstation workflow uses the routes above. A site transfer or retirement is a workstation PATCH, and PostgreSQL records its history. The routes below are proposals grouped by the next decisions they depend on.
+
+| Priority | Proposed API work | Decisions before implementation |
+| --- | --- | --- |
+| 1 | Extend `GET /api/workstations` with warranty and eligibility filters. Add `GET /api/workstation-counts` built on the same predicates. | Agree on eligibility, exception, warranty override, and Needs Review rules so counts and drill-down lists match. |
+| 2 | Add workstation-scoped replacement exception and replacement event routes once those rules are defined. | Decide how to release a hold, record replacements, and link the outgoing and incoming devices. Define whether a replacement changes status automatically. |
+| 3 | Add `GET /api/workstations/export` if reporting needs a server-generated file or paginated inventory. | Define which columns export and reuse the list filters. The frontend already exports its filtered results. |
+| 4 | Add workbook import preview and commit routes. | Validate rows before any writes. Decide when imports can create devices and which fields each import source owns. |
+| 5 | Add a read-only Ask endpoint once the structured search and reporting rules are stable. | Map requests to supported filters and reports. |
+
+Authentication is a separate prerequisite for using the app with real inventory. Once there is an authenticated identity, the PATCH transaction can pass it to the history trigger as the actor.

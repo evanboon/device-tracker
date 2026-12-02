@@ -14,7 +14,10 @@ export default defineConfig(({ mode }) => {
   const proxy = { '/api': env.API_PROXY_TARGET || 'http://127.0.0.1:3000' }
   return {
     plugins: [react(), tailwindcss(), viteSingleFile()],
-    server: { proxy },
+    server: {
+        host: '127.0.0.1',
+        proxy
+    },
     preview: { proxy },
     build: { assetsInlineLimit: 1_000_000 },
   }
