@@ -14,6 +14,14 @@ function required(name: string): string {
 }
 
 /**
+ * Read an optional environment variable. Missing or blank values become undefined.
+ */
+function optional(name: string): string | undefined {
+    const value = process.env[name];
+    return value === undefined || value.trim() === "" ? undefined : value;
+}
+
+/**
  * Read an environment variable as a valid TCP port number.
  */
 function readPort(name: string): number {
@@ -40,5 +48,15 @@ export const env = {
         name: required("DB_NAME"),
         user: required("DB_USER"),
         password: required("DB_PASSWORD")
+    },
+
+    // Ask is optional (S5). It is switched on only when both the read-only
+    // database login and an OpenRouter API key are set.
+    ask: {
+        dbUser: optional("ASK_DB_USER"),
+        dbPassword: optional("ASK_DB_PASSWORD"),
+        apiKey: optional("OPENROUTER_API_KEY"),
+        model: optional("ASK_MODEL") ?? "openai/gpt-6-luna",
+        effort: optional("ASK_REASONING_EFFORT") ?? "low"
     }
 } as const;

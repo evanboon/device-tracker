@@ -2,7 +2,7 @@
 
 Device Tracker is an IT inventory application. It is designed to replace the Excel inventory workbook with a PostgreSQL database and a web interface.
 
-The web inventory reads through the Express API. Sites and lists uses the catalogue API for maintenance. Import and Ask are placeholder pages.
+The web inventory reads through the Express API. Sites and lists uses the catalogue API for maintenance. Import is a placeholder page. Ask answers plain-English questions with read-only SQL (see [API.md](API.md#ask-questions-in-plain-english)).
 
 ## Project layout
 
@@ -23,7 +23,8 @@ psql -v ON_ERROR_STOP=1 -d device_tracker \
   -f database/schema.sql \
   -f database/seed.sql \
   -f database/migrations/001_workstation_fields_and_history.sql \
-  -f database/migrations/002_standalone_warranty_records.sql
+  -f database/migrations/002_standalone_warranty_records.sql \
+  -f database/migrations/003_ask_reporting_views.sql
 ```
 
 ### Backend database permissions

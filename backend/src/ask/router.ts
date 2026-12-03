@@ -1,0 +1,176 @@
+/* Ask API: answer a plain-English question with one read-only SQL query (T13, R12). */
+
+import { Router } from "express";
+import pg, { DatabaseError } from "pg";
+import { z } from "zod";
+import { env } from "../config/env.js";
+import { checkSelect, UnsafeSql } from "./guard.js";
+import { SYSTEM_PROMPT } from "./schema.js";
+
+const MAX_ROWS = 200;
+
+export const askRouter = Router();
+
+const enabled = Boolean(env.ask.apiKey && env.ask.dbUser && env.ask.dbPassword);
+
+// A separate pool that logs in as itdt_ai_reader. That role can only SELECT
+// from the ask.* views, so a bad query cannot change or reach other data.
+const readerPool = enabled
+    ? new pg.Pool({
+        host: env.database.host,
+        port: env.database.port,
+        database: env.database.name,
+        user: env.ask.dbUser,
+        password: env.ask.dbPassword,
+        max: 3,
+        // Keep DATE columns as 'YYYY-MM-DD' text so time zones can't shift them.
+        types: {
+            getTypeParser: ((oid: number, format?: string) =>
+                oid === pg.types.builtins.DATE ? (v: string) => v : pg.types.getTypeParser(oid, format as "text")) as typeof pg.types.getTypeParser
+        },
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 5000
+    })
+    : null;
+readerPool?.on("error", (err) => console.error("Unexpected Ask pool error:", err));
+
+const Answer = z.object({
+    kind: z.enum(["query", "refuse"]),
+    sql: z.string(),
+    explanation: z.string()
+});
+
+// JSON schema for the model's reply, enforced by OpenRouter structured outputs.
+const ANSWER_SCHEMA = {
+    name: "ask_answer",
+    strict: true,
+    schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["kind", "sql", "explanation"],
+        properties: {
+            kind: { type: "string", enum: ["query", "refuse"] },
+            sql: { type: "string", description: "One SELECT statement, or an empty string when refusing." },
+            explanation: { type: "string" }
+        }
+    }
+} as const;
+
+/**
+ * Ask the LLM (through OpenRouter) for one SELECT that answers the question, or a refusal.
+ */
+async function writeQuery(question: string) {
+    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+            "Authorization": `Bearer ${env.ask.apiKey}`,
+            "Content-Type": "application/json",
+            "X-Title": "IT Device Tracker"
+        },
+        body: JSON.stringify({
+            model: env.ask.model,
+            reasoning: { effort: env.ask.effort },
+            response_format: { type: "json_schema", json_schema: ANSWER_SCHEMA },
+            messages: [
+                { role: "system", content: SYSTEM_PROMPT },
+                { role: "user", content: question }
+            ]
+        }),
+        signal: AbortSignal.timeout(30000)
+    });
+    if (!response.ok) {
+        throw new Error(`OpenRouter returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    }
+    const body = await response.json() as { choices?: { message?: { content?: string | null } }[] };
+    const content = body.choices?.[0]?.message?.content;
+    if (!content) throw new Error("The AI model returned an empty reply.");
+    return Answer.parse(JSON.parse(content));
+}
+
+/**
+ * Run a checked SELECT as the read-only role, in a READ ONLY transaction
+ * with a time limit, and cap the number of rows returned.
+ */
+async function runQuery(sql: string) {
+    const conn = await readerPool!.connect();
+    try {
+        await conn.query("BEGIN READ ONLY");
+        await conn.query("SET LOCAL statement_timeout = '5s'");
+        await conn.query("SET LOCAL search_path = ask");
+        // Wrapping the query as a subquery also rules out a second statement.
+        const result = await conn.query({
+            text: `SELECT * FROM (${sql}) AS ask_result LIMIT ${MAX_ROWS + 1}`,
+            values: [],
+            rowMode: "array"
+        });
+        return {
+            columns: result.fields.map((f) => f.name),
+            rows: result.rows.slice(0, MAX_ROWS) as unknown[][],
+            truncated: result.rows.length > MAX_ROWS
+        };
+    } finally {
+        await conn.query("ROLLBACK").catch(() => undefined);
+        conn.release();
+    }
+}
+
+/**
+ * GET /api/ask
+ * Report whether Ask is configured on this server.
+ */
+askRouter.get("/ask", (_req, res) => {
+    res.json({ enabled });
+});
+
+/**
+ * POST /api/ask  { "question": "How many spares are in Calgary?" }
+ * Return the generated SQL, a one-line explanation and the result table,
+ * or a refusal message for questions that would change data.
+ */
+askRouter.post("/ask", async (req, res) => {
+    if (!enabled) {
+        res.status(503).json({ error: "Ask is not set up on this server. Set OPENROUTER_API_KEY, ASK_DB_USER and ASK_DB_PASSWORD." });
+        return;
+    }
+    const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+    if (question === "" || question.length > 500) {
+        res.status(400).json({ error: "Enter a question of up to 500 characters.", field: "question" });
+        return;
+    }
+
+    let answer;
+    try {
+        answer = await writeQuery(question);
+    } catch (err) {
+        console.error("Ask LLM call failed:", err);
+        res.status(502).json({ error: "The AI service could not be reached. Try again in a moment." });
+        return;
+    }
+    if (answer.kind === "refuse") {
+        res.json({ kind: "refuse", explanation: answer.explanation });
+        return;
+    }
+
+    let sql: string;
+    try {
+        sql = checkSelect(answer.sql);
+    } catch (err) {
+        if (err instanceof UnsafeSql) {
+            res.status(422).json({ error: `The generated query was blocked. ${err.message}`, sql: answer.sql });
+            return;
+        }
+        throw err;
+    }
+
+    try {
+        const table = await runQuery(sql);
+        res.json({ kind: "answer", explanation: answer.explanation, sql, ...table });
+    } catch (err) {
+        if (err instanceof DatabaseError) {
+            const message = err.code === "57014" ? "The query took too long and was stopped." : `The database rejected the query: ${err.message}`;
+            res.status(422).json({ error: message, sql });
+            return;
+        }
+        throw err;
+    }
+});

@@ -1,6 +1,7 @@
 /* Render the application shell and switch between inventory and future pages. */
 
 import { useState } from 'react'
+import Ask from './components/Ask'
 import Inventory from './components/Inventory'
 import SitesAndLists from './components/SitesAndLists'
 
@@ -80,7 +81,8 @@ export default function App() {
           </div>
         )}
         {screen === 'reference' && <SitesAndLists onSaved={refreshInventoryCatalogues} />}
-        {(screen === 'import' || screen === 'ask') && (
+        {screen === 'ask' && <Ask onOpenTag={(tag) => { setOpenTag(tag); navigate('inventory') }} />}
+        {screen === 'import' && (
           <section className="h-full bg-sheet px-5 py-6">
             <h1 className="text-2xl font-semibold">{pageTitle}</h1>
             <p className="mt-1 text-ink-2">This page is not connected yet.</p>
