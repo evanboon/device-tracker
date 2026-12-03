@@ -237,13 +237,15 @@ export const askStatusPath = '/api/ask'
  * Send a plain-English question. Blocked or failed queries come back as
  * kind "error", with the generated SQL when there was one.
  */
-export async function askQuestion(question: string, signal?: AbortSignal): Promise<AskResult> {
+export type AskHistoryTurn = { question: string; explanation: string; sql?: string }
+
+export async function askQuestion(question: string, history: AskHistoryTurn[] = [], signal?: AbortSignal): Promise<AskResult> {
   let response: Response
   try {
     response = await fetch('/api/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, history }),
       signal,
     })
   } catch (error) {

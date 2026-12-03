@@ -131,9 +131,9 @@ Apply [migration 002](database/migrations/002_standalone_warranty_records.sql) b
 
 `GET /api/ask` returns `{ "enabled": true }` when the server is set up for Ask.
 
-`POST /api/ask` takes `{ "question": "How many spares are at each site?" }` (up to 500 characters). The backend sends the question and a description of the `ask.*` reporting views to an LLM through OpenRouter. No inventory rows or personal data are sent. The default model is `openai/gpt-6-luna` with low reasoning effort; set `ASK_MODEL` and `ASK_REASONING_EFFORT` to change them.
+`POST /api/ask` takes `{ "question": "How many spares are at each site?" }` (up to 500 characters). For follow-up questions, the screen also sends `history`: up to 6 earlier turns, each `{ question, explanation, sql? }`. They are only context for the LLM and are never run. The backend sends the question and a description of the `ask.*` reporting views to an LLM through OpenRouter. No inventory rows or personal data are sent. The default model is `openai/gpt-6-luna` with low reasoning effort; set `ASK_MODEL` and `ASK_REASONING_EFFORT` to change them.
 
-The LLM returns either one SELECT or a refusal. The SELECT then passes three checks:
+The LLM returns either one SELECT or a refusal. It refuses only requests to change data and questions unrelated to the inventory. When a question needs data the views don't store, it uses a stated proxy instead, such as surname patterns. The SELECT then passes three checks:
 
 1. **Guard:** the backend rejects anything that is not a single SELECT or WITH query, and blocks comments, `INTO` and data-changing or slow functions.
 2. **Read-only transaction:** it runs in `BEGIN READ ONLY` with a 5-second statement timeout and at most 200 rows returned.

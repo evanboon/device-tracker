@@ -40,8 +40,16 @@ export default function Ask({ onOpenTag }: { onOpenTag: (tag: string) => void })
     const q = question.trim()
     if (!q || pending) return
     setDraft('')
+    // Send the last few finished turns so follow-up questions keep their context.
+    const history = turns
+      .filter((turn) => turn.result !== null && turn.result.kind !== 'error')
+      .slice(-6)
+      .map((turn) => {
+        const r = turn.result as Exclude<AskResult, { kind: 'error' }>
+        return { question: turn.question, explanation: r.explanation, sql: r.kind === 'answer' ? r.sql : undefined }
+      })
     setTurns((t) => [...t, { question: q, result: null }])
-    const result = await askQuestion(q)
+    const result = await askQuestion(q, history)
     setTurns((t) => t.map((turn, i) => (i === t.length - 1 ? { ...turn, result } : turn)))
   }
 

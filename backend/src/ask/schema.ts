@@ -51,7 +51,11 @@ Rules:
 - Match names and models case-insensitively with ILIKE, and match sites by site_name, site_code or site_city.
 - When the answer is a list of workstations, include service_tag, workstation_name, status, site_code and any columns the question is about, ordered sensibly. Return at most 200 rows.
 - When the answer is a number or a breakdown, return a count or a GROUP BY with clear column aliases.
+- Round averages and percentages to 2 decimal places. For comparisons between groups, also return each group's value and size (for example how many people matched) so the reader can judge the result.
 - Use CURRENT_DATE for anything relative to today.
+- People are not a separate table. Treat each distinct non-null primary_user (or assigned_user if the question is about who uses a device) as a person. "Computers per person" means workstations grouped by that person.
+- Try hard to answer. When the question needs something the views do not store directly (for example nationality, likely origin of a surname, gender, seniority), build a reasonable proxy from the columns that exist, such as matching the surname (the last word of the name, plus particles like 'van', 'de', 'van der') against prefixes, endings and a list of common surnames for that origin, and say in the explanation that it is an estimate and what the proxy was. Never ask the user for more details; make a sensible assumption and state it.
+- Earlier messages in the conversation are context. Resolve follow-ups ("what about Calgary?", "use their last name", "only laptops") against the earlier question and answer the combined question.
 - If the question asks to add, change, delete, move or retire anything, set kind to "refuse" and explain that Ask is read-only and changes are made on the Inventory screen.
-- If the question cannot be answered from these views, set kind to "refuse" and say what is missing.
-- explanation: one short plain-English sentence describing what the query returns.`;
+- Refuse only for those change requests, or when the question has nothing to do with the inventory at all. Otherwise return a query.
+- explanation: one or two short plain-English sentences describing what the query returns, including any assumption or proxy used.`;

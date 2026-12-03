@@ -34,6 +34,15 @@ const readerPool = enabled
     : null;
 readerPool?.on("error", (err) => console.error("Unexpected Ask pool error:", err));
 
+// Earlier turns sent by the client so follow-up questions keep their context.
+// They are only shown to the LLM as conversation; nothing in them is run.
+const History = z.array(z.object({
+    question: z.string().max(500),
+    explanation: z.string().max(2000),
+    sql: z.string().max(8000).optional()
+})).max(6);
+type History = z.infer<typeof History>;
+
 const Answer = z.object({
     kind: z.enum(["query", "refuse"]),
     sql: z.string(),
@@ -59,7 +68,7 @@ const ANSWER_SCHEMA = {
 /**
  * Ask the LLM (through OpenRouter) for one SELECT that answers the question, or a refusal.
  */
-async function writeQuery(question: string) {
+async function writeQuery(question: string, history: History) {
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers: {
@@ -73,6 +82,10 @@ async function writeQuery(question: string) {
             response_format: { type: "json_schema", json_schema: ANSWER_SCHEMA },
             messages: [
                 { role: "system", content: SYSTEM_PROMPT },
+                ...history.flatMap((turn) => [
+                    { role: "user", content: turn.question },
+                    { role: "assistant", content: JSON.stringify({ kind: turn.sql ? "query" : "refuse", sql: turn.sql ?? "", explanation: turn.explanation }) }
+                ]),
                 { role: "user", content: question }
             ]
         }),
@@ -138,9 +151,15 @@ askRouter.post("/ask", async (req, res) => {
         return;
     }
 
+    const parsedHistory = History.safeParse(req.body?.history ?? []);
+    if (!parsedHistory.success) {
+        res.status(400).json({ error: "The conversation history is not valid.", field: "history" });
+        return;
+    }
+
     let answer;
     try {
-        answer = await writeQuery(question);
+        answer = await writeQuery(question, parsedHistory.data);
     } catch (err) {
         console.error("Ask LLM call failed:", err);
         res.status(502).json({ error: "The AI service could not be reached. Try again in a moment." });
