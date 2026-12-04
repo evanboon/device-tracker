@@ -1,10 +1,10 @@
 /* Read one workstation and its history by service tag. */
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Lock, Pencil, X } from 'lucide-react'
 import { useApiRead, type HistoryRecord, type WorkstationOptions, type WorkstationRecord } from '../api'
-import { fmtDate } from '../dates'
-import { Code } from './ui'
+import { fmtDate, toISO } from '../dates'
+import { Code, StatusPill } from './ui'
 import WorkstationForm from './WorkstationForm'
 
 const fieldLabels: Record<string, string> = {
@@ -120,25 +120,36 @@ function RecordFields({ record: w }: { record: WorkstationRecord }) {
         <h2><Code className="text-2xl leading-tight font-bold break-all">{w.name ?? 'Unnamed workstation'}</Code></h2>
         <p className="mt-0.5 text-ink-2">Service tag <Code className="font-semibold text-ink">{w.serviceTag}</Code></p>
       </div>
-      <dl className="grid grid-cols-[136px_minmax(0,1fr)] gap-x-3 gap-y-2 border-t border-rule-2 px-5 py-4">
-        <Item label="Status">{w.status}</Item>
-        <Item label="Assigned user">{w.assignedUser ?? 'Unassigned'}</Item>
-        <Item label="Primary user">{w.primaryUser ?? 'Not reported'}</Item>
-        <Item label="Site">{w.site.name}</Item>
-        <Item label="Department">{w.department?.name}</Item>
-        <Item label="Work location">{w.location}</Item>
-        <Item label="Model">{w.model && `${w.model.manufacturer} ${w.model.name}`}</Item>
-        <Item label="Purchase order">{w.purchaseOrder}</Item>
-        <Item label="Notes">{w.notes}</Item>
-        <Item label="Last imaged">{fmtDate(w.lastImagedDate)}</Item>
-        <Item label="Operating system">{w.osVersion}</Item>
-        <Item label="Last sign-in">{fmtDate(w.lastLoginDate)}</Item>
-        <Item label="Warranty ends">{fmtDate(w.warranty?.expiry ?? null)}{w.warranty?.manuallyPopulated && ' (manual entry)'}</Item>
-        <Item label="Replacement eligible">{fmtDate(w.warranty?.eligibleDate ?? null)}</Item>
-        {w.replacementException && (
-          <Item label="Replacement hold">{w.replacementException.reason}</Item>
-        )}
-      </dl>
+      {/* Two groups, like the workbook: Site IT keeps the first up to date; integrations and
+          calculations fill the second, which the API rejects edits to (FR-03, R6). */}
+      <section aria-labelledby="site-fields" className="border-t border-rule-2 px-5 py-4">
+        <h3 id="site-fields" className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-ink-2"><Pencil size={13} aria-hidden="true" /> Site IT editable</h3>
+        <dl className="grid grid-cols-[136px_minmax(0,1fr)] gap-x-3 gap-y-2">
+          <Item label="Status"><StatusPill status={w.status} /></Item>
+          <Item label="Assigned user">{w.assignedUser ?? 'Unassigned'}</Item>
+          <Item label="Site">{w.site.name}</Item>
+          <Item label="Department">{w.department?.name}</Item>
+          <Item label="Work location">{w.location}</Item>
+          <Item label="Purchase order">{w.purchaseOrder}</Item>
+          <Item label="Notes">{w.notes}</Item>
+        </dl>
+      </section>
+      <section aria-labelledby="system-fields" className="border-t border-system/20 bg-system-wash px-5 py-4">
+        <h3 id="system-fields" className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-system"><Lock size={13} aria-hidden="true" /> IT populated · read-only</h3>
+        <dl className="grid grid-cols-[136px_minmax(0,1fr)] gap-x-3 gap-y-2">
+          <Item label="Workstation name">{w.name}</Item>
+          <Item label="Primary user">{w.primaryUser ?? 'Not reported'}</Item>
+          <Item label="Model">{w.model && `${w.model.manufacturer} ${w.model.name}`}</Item>
+          <Item label="Operating system">{w.osVersion}</Item>
+          <Item label="Last imaged">{fmtDate(w.lastImagedDate)}</Item>
+          <Item label="Last sign-in">{fmtDate(w.lastLoginDate)}</Item>
+          <Item label="Warranty ends"><DateFlag iso={w.warranty?.expiry ?? null} past="lapsed" />{w.warranty?.manuallyPopulated && <span className="text-ink-2"> (manual entry)</span>}</Item>
+          <Item label="Replacement eligible">{w.replacementException ? fmtDate(w.warranty?.eligibleDate ?? null) : <DateFlag iso={w.warranty?.eligibleDate ?? null} past="replace" />}</Item>
+          {w.replacementException && (
+            <Item label="Replacement hold">{w.replacementException.reason}{w.replacementException.addedBy && <span className="text-ink-2"> · {w.replacementException.addedBy}</span>}</Item>
+          )}
+        </dl>
+      </section>
     </>
   )
 }
@@ -187,5 +198,19 @@ function Item({ label, children }: { label: string; children: ReactNode }) {
       <dt className="text-ink-2">{label}</dt>
       <dd className="min-w-0 wrap-break-word whitespace-pre-wrap">{children ?? <span className="text-ink-3">Not set</span>}</dd>
     </>
+  )
+}
+
+/**
+ * Show a date, highlighted when it has passed, like the workbook's date formatting.
+ * A missing warranty date reads "Call service desk", as in the workbook.
+ */
+function DateFlag({ iso, past }: { iso: string | null; past: 'lapsed' | 'replace' }) {
+  if (!iso) return <span className="text-ink-2">Not set · call service desk</span>
+  if (iso.slice(0, 10) >= toISO(new Date())) return <>{fmtDate(iso)}</>
+  return (
+    <span className={`rounded px-1.5 py-0.5 font-medium ${past === 'lapsed' ? 'bg-lapsed-wash text-lapsed-ink' : 'bg-replace-wash text-replace'}`}>
+      {fmtDate(iso)} · {past === 'lapsed' ? 'expired' : 'eligible now'}
+    </span>
   )
 }

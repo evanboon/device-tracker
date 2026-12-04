@@ -1,13 +1,16 @@
 # Frontend integration
 
-Inventory uses the existing Express API to browse, create, edit, and retire workstations. Sites and lists uses the catalogue API. Import remains a disconnected placeholder page. Ask calls `POST /api/ask`. There is no frontend mock store, fixture inventory, or database fallback.
+Inventory uses the existing Express API to browse, create, edit, and retire workstations. Sites and lists uses the catalogue API. Summary and the inventory count strip are computed in the browser from `GET /api/workstations`. AI search calls `POST /api/ask` without history. Import calls the existing create and update routes for workstations and warranties, one row at a time. There is no frontend mock store, fixture inventory, or database fallback.
 
 ## Frontend changes
 
 | File and line | Behavior |
 | --- | --- |
 | [web/src/App.tsx:28](web/src/App.tsx#L28) | Displays the IT Device Tracker title and navigation. The role switch is gone. Inventory first loads when visited and keeps its filters when the user changes pages. |
-| [web/src/App.tsx:86](web/src/App.tsx#L86) | Renders the placeholder message for Import and Ask. These pages have no actions or data requests of their own. |
+| [web/src/components/Summary.tsx](web/src/components/Summary.tsx) | Per-site counts (Total, Active, Spare, Out of warranty, Replacement eligible, Needs review), a warranty warning banner, data-quality checks and a replacement forecast. Each count opens Inventory on that site and count. |
+| [web/src/lifecycle.ts](web/src/lifecycle.ts) | Defines every count once. The Summary page, the inventory count strip and the list filter share these rules, so a count and its drill-down list always agree. |
+| [web/src/components/AiSearch.tsx](web/src/components/AiSearch.tsx) | AI search box. Sends the text to `POST /api/ask` as a request for a workstation list, then filters the inventory to the returned `service_tag` values and shows the explanation, timing and SQL. |
+| [web/src/components/ImportPanel.tsx](web/src/components/ImportPanel.tsx) and [web/src/sheets.ts](web/src/sheets.ts) | Reads .xlsx (no library) or CSV, maps workbook and export columns, checks every row against live sites, departments, statuses and records, and shows row-level errors before saving. Only Site IT fields and warranty dates are imported; IT-populated columns are listed as not imported. |
 | [web/src/main.tsx:7](web/src/main.tsx#L7) | Mounts the application directly. The mock store provider has been removed. |
 | [web/src/api.ts:99](web/src/api.ts#L99) | Reads JSON from the API and surfaces connection and HTTP errors. |
 | [web/src/api.ts:120](web/src/api.ts#L120) | Manages loading, errors, retry, and cancellation when a request becomes obsolete. |
@@ -57,7 +60,7 @@ npm ci
 npm run dev
 ```
 
-Open the Vite URL. Select a site in the inventory row and verify that the displayed workstations belong to it. Open Filters to select a status, then select a workstation to inspect its details and history. Create a disposable spare, transfer it to a second site, clear its notes, and verify the history. Then edit its status to Retired and look it up under the Retired filter. In Sites and lists, add a test department, rename it, and verify the updated label in the workstation department picker. For sites, try deactivating one and verify it remains in the inventory bar but disappears from the new-workstation form. In Warranties, add a serial that is absent from inventory, edit its date, then add a workstation with that same serial and verify its warranty. Import and Ask still display placeholder text.
+Open the Vite URL. Select a site in the inventory row and verify that the displayed workstations belong to it. Open Filters to select a status, then select a workstation to inspect its details and history. Create a disposable spare, transfer it to a second site, clear its notes, and verify the history. Then edit its status to Retired and look it up under the Retired filter. In Sites and lists, add a test department, rename it, and verify the updated label in the workstation department picker. For sites, try deactivating one and verify it remains in the inventory bar but disappears from the new-workstation form. In Warranties, add a serial that is absent from inventory, edit its date, then add a workstation with that same serial and verify its warranty. On Summary, select a count and verify the inventory list shows the same number. Run an AI search such as “Dell laptops in Kelowna” and open its SQL. Import the sanitized workbook template and check the row-level errors (departments that do not exist) before saving.
 
 Production hosting needs to serve the web build over HTTP and forward `/api` to Express on the same browser origin.
 
