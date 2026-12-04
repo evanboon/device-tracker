@@ -57,6 +57,9 @@ export const env = {
         dbPassword: optional("ASK_DB_PASSWORD"),
         apiKey: optional("OPENROUTER_API_KEY"),
         model: optional("ASK_MODEL") ?? "openai/gpt-6-luna",
-        effort: optional("ASK_REASONING_EFFORT") ?? "low"
+        effort: optional("ASK_REASONING_EFFORT") ?? "low",
+        // Optional faster first attempt (for example "none"). If its query fails
+        // or comes back empty, Ask retries once at the normal effort.
+        fastEffort: optional("ASK_FAST_EFFORT")
     }
 } as const;

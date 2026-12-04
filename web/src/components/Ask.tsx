@@ -1,7 +1,7 @@
-/* Ask a plain-English question and show the answer, the SQL behind it, and matching workstations (T13). */
+/* Ask panel on the Inventory screen: a plain-English question, the answer, the SQL behind it, and matching workstations (T13). */
 
-import { useState, type FormEvent } from 'react'
-import { ArrowUp, Database, ShieldCheck } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowUp, Database, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { askQuestion, askStatusPath, useApiRead, type AskResult } from '../api'
 import { Code } from './ui'
 
@@ -26,15 +26,27 @@ function cell(value: unknown): string {
 }
 
 /**
- * Show the Ask screen. Each answer lists the SQL that ran, and service tags
- * open the workstation in Inventory.
+ * Show the Ask panel beside the inventory list. Each answer lists the SQL that
+ * ran, and service tags open the workstation's details. The panel stays mounted
+ * while hidden, so the conversation survives opening a workstation.
  */
-export default function Ask({ onOpenTag }: { onOpenTag: (tag: string) => void }) {
+export default function Ask({ onOpenTag, onClose, hidden }: { onOpenTag: (tag: string) => void; onClose: () => void; hidden: boolean }) {
   const { state: status } = useApiRead<{ enabled: boolean }>(askStatusPath)
   const [draft, setDraft] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
   const pending = turns.length > 0 && turns[turns.length - 1]!.result === null
   const enabled = status.phase === 'ready' && status.data.enabled
+  const input = useRef<HTMLTextAreaElement>(null)
+  const end = useRef<HTMLDivElement>(null)
+
+  useEffect(() => { if (!hidden) input.current?.focus() }, [hidden])
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [turns])
+  useEffect(() => {
+    if (hidden) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [hidden, onClose])
 
   async function submit(question: string) {
     const q = question.trim()
@@ -59,15 +71,16 @@ export default function Ask({ onOpenTag }: { onOpenTag: (tag: string) => void })
   }
 
   return (
-    <section className="h-full overflow-y-auto bg-sheet">
-      <div className="mx-auto flex max-w-4xl flex-col gap-5 px-5 py-6">
-        <header>
-          <h1 className="text-2xl font-semibold">Ask</h1>
-          <p className="mt-1 text-ink-2">
-            Ask a question about the inventory in plain English. Ask only reads data; make changes on the Inventory screen.
-          </p>
-        </header>
-
+    <div className={hidden ? 'hidden' : 'contents'}>
+      <div className="fixed inset-0 z-30 bg-ink/30 xl:hidden" onClick={onClose} />
+      <aside aria-label="Ask" className="sheet-in fixed inset-y-0 right-0 z-40 flex w-full max-w-[560px] flex-col border-l border-rule bg-sheet xl:static xl:z-auto xl:w-[520px] xl:flex-none">
+      <div className="flex flex-none items-center gap-2 border-b border-rule-2 py-2 pr-2 pl-5">
+        <Sparkles size={16} className="text-petrol" aria-hidden="true" />
+        <h2 className="font-semibold">Ask</h2>
+        <span className="truncate text-sm text-ink-3">Questions in plain English · read-only</span>
+        <button className="btn btn-quiet btn-sm ml-auto" onClick={onClose} aria-label="Close Ask"><X size={16} /></button>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
         {status.phase === 'ready' && !enabled && (
           <p className="rounded-md border border-rule bg-chassis px-4 py-3 text-ink-2">
             Ask is not set up on this server. An administrator needs to set <Code>OPENROUTER_API_KEY</Code>,{' '}
@@ -79,9 +92,10 @@ export default function Ask({ onOpenTag }: { onOpenTag: (tag: string) => void })
         )}
 
         {turns.length === 0 && enabled && (
-          <div className="flex flex-wrap gap-2" aria-label="Example questions">
+          <div className="flex flex-col items-start gap-2" aria-label="Example questions">
+            <p className="text-ink-2">Ask about the inventory, for example:</p>
             {EXAMPLES.map((q) => (
-              <button key={q} type="button" className="btn btn-sm" onClick={() => void submit(q)}>{q}</button>
+              <button key={q} type="button" className="btn btn-sm h-auto max-w-full py-1.5 text-left whitespace-normal" onClick={() => void submit(q)}>{q}</button>
             ))}
           </div>
         )}
@@ -90,14 +104,17 @@ export default function Ask({ onOpenTag }: { onOpenTag: (tag: string) => void })
           {turns.map((turn, i) => (
             <li key={i} className="flex flex-col gap-3">
               <p className="self-end rounded-lg bg-petrol-wash px-4 py-2 font-medium">{turn.question}</p>
-              {turn.result === null ? <p className="text-ink-3">Writing and running a query…</p> : <Answer result={turn.result} onOpenTag={onOpenTag} />}
+              {turn.result === null ? <p className="text-ink-3" role="status">Writing and running a query…</p> : <Answer result={turn.result} onOpenTag={onOpenTag} />}
             </li>
           ))}
         </ol>
+        <div ref={end} />
+      </div>
 
-        <form onSubmit={onSubmit} className="sticky bottom-0 flex items-end gap-2 border-t border-rule bg-sheet pt-3 pb-1">
+        <form onSubmit={onSubmit} className="flex flex-none items-end gap-2 border-t border-rule bg-sheet px-5 py-3">
           <label htmlFor="ask-input" className="sr-only">Question</label>
           <textarea
+            ref={input}
             id="ask-input"
             rows={2}
             maxLength={500}
@@ -114,8 +131,8 @@ export default function Ask({ onOpenTag }: { onOpenTag: (tag: string) => void })
             <ArrowUp size={18} aria-hidden="true" />
           </button>
         </form>
-      </div>
-    </section>
+      </aside>
+    </div>
   )
 }
 
@@ -141,7 +158,7 @@ function Answer({ result, onOpenTag }: { result: AskResult; onOpenTag: (tag: str
     <div className="flex flex-col gap-3">
       <p>{result.explanation}</p>
       {single ? (
-        <p className="text-4xl font-semibold tabular-nums">{cell(result.rows[0]![0])}</p>
+        <p className="text-3xl font-semibold tabular-nums">{cell(result.rows[0]![0])}</p>
       ) : result.rows.length === 0 ? (
         <p className="text-ink-2">No matching records.</p>
       ) : (
@@ -156,7 +173,7 @@ function Answer({ result, onOpenTag }: { result: AskResult; onOpenTag: (tag: str
                   {row.map((v, c) => (
                     <td key={c} className="px-3 py-1.5 whitespace-nowrap">
                       {c === tagCol && typeof v === 'string' ? (
-                        <button type="button" className="text-petrol underline-offset-2 hover:underline" onClick={() => onOpenTag(v)} title="Open in Inventory">
+                        <button type="button" className="text-petrol underline-offset-2 hover:underline" onClick={() => onOpenTag(v)} title="Open workstation details">
                           <Code>{v}</Code>
                         </button>
                       ) : cell(v)}
@@ -170,7 +187,7 @@ function Answer({ result, onOpenTag }: { result: AskResult; onOpenTag: (tag: str
       )}
       {result.rows.length > 0 && <p className="text-sm text-ink-3">
         {result.rows.length} {result.rows.length === 1 ? 'row' : 'rows'}{result.truncated ? ' (first 200 shown)' : ''}
-        {tagCol >= 0 ? ' · Select a service tag to open it in Inventory' : ''}
+        {tagCol >= 0 ? ' · Select a service tag to open its details' : ''}
       </p>}
       <SqlBlock sql={result.sql} />
     </div>

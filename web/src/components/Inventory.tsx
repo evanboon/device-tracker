@@ -1,10 +1,11 @@
 /* List live workstations and apply the inventory view to the returned records. */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Download, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Download, Search, SlidersHorizontal, Sparkles, Upload, X } from 'lucide-react'
 import { useApiRead, type Status, type WorkstationOptions, type WorkstationRecord } from '../api'
 import { fmtMonth, toISO } from '../dates'
 import { Code } from './ui'
+import Ask from './Ask'
 import Detail from './Detail'
 import WorkstationForm from './WorkstationForm'
 
@@ -58,8 +59,9 @@ function lifeShort(w: WorkstationRecord, life: LifeState) {
 /**
  * Load live workstations and options, then display the selected site and matching records.
  */
-export default function Inventory({ active, openTag, onOpenTag, catalogueRevision }: {
+export default function Inventory({ active, openTag, onOpenTag, catalogueRevision, initialAsk = false }: {
   active: boolean
+  initialAsk?: boolean
   openTag: string | null
   onOpenTag: (tag: string | null) => void
   catalogueRevision: number
@@ -69,6 +71,11 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
   const { sites, departments, statuses } = options.state.phase === 'ready'
     ? options.state.data : { sites: [], departments: [], statuses: [] }
   const today = toISO(new Date())
+  // Ask opens in the side panel. Once opened it stays mounted so the
+  // conversation survives opening a workstation from an answer.
+  const [askOpen, setAskOpen] = useState(initialAsk)
+  const [askMounted, setAskMounted] = useState(initialAsk)
+  const [importing, setImporting] = useState(false)
   /**
    * Prepare searchable text and lifecycle labels when the API response changes.
    */
@@ -231,11 +238,23 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
       <section className="list flex min-w-0 flex-1 flex-col bg-sheet" aria-label="Workstations">
         <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3">
           <h1 className="text-2xl font-semibold">Workstations</h1>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className={`btn border-petrol text-petrol ${askOpen ? "!bg-petrol-wash" : ""}`} aria-pressed={askOpen} onClick={() => { setAskMounted(true); setAskOpen((o) => !o); if (!askOpen) onOpenTag(null) }} title="Ask a question about the inventory in plain English"><Sparkles size={15} />Ask</button>
+            <button type="button" className="btn btn-quiet text-ink-2" aria-expanded={importing} onClick={() => setImporting((o) => !o)} title="Import workstations from a spreadsheet"><Upload size={15} />Import</button>
             <button className="btn btn-quiet text-ink-2" disabled={inventory.state.phase !== 'ready'} onClick={exportCsv} title="Download the current list as a CSV file Excel can open"><Download size={15} />Export</button>
             <button type="button" className="btn" disabled={!sites.some((site) => site.active) || creating} onClick={() => setCreating(true)}>Add workstation</button>
           </div>
         </div>
+
+        {importing && (
+          <section className="flex flex-none items-start justify-between gap-3 border-b border-rule px-5 py-4">
+            <div>
+              <h2 className="text-lg font-semibold">Import workstations</h2>
+              <p className="mt-1 text-ink-2">Importing from a spreadsheet is not connected yet.</p>
+            </div>
+            <button className="btn btn-quiet btn-sm" onClick={() => setImporting(false)} aria-label="Close import"><X size={16} /></button>
+          </section>
+        )}
 
         {creating && options.state.phase === 'ready' && (
           <section className="max-h-[50%] flex-none overflow-y-auto border-b border-rule px-5 py-4">
@@ -400,6 +419,9 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
         </div>
       </section>
 
+      {active && askMounted && (
+        <Ask hidden={!askOpen || openTag !== null} onClose={() => setAskOpen(false)} onOpenTag={onOpenTag} />
+      )}
       {active && openTag && (
         <Detail
           key={openTag}
