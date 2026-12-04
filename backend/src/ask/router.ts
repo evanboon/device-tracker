@@ -70,7 +70,7 @@ const ANSWER_SCHEMA = {
 /**
  * Ask the LLM (through OpenRouter) for one SELECT that answers the question, or a refusal.
  */
-async function writeQuery(question: string, history: History, effort: string) {
+async function writeQuery(question: string, history: History) {
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers: {
@@ -80,7 +80,7 @@ async function writeQuery(question: string, history: History, effort: string) {
         },
         body: JSON.stringify({
             model: env.ask.model,
-            reasoning: { effort },
+            reasoning: { effort: env.ask.effort },
             response_format: { type: "json_schema", json_schema: ANSWER_SCHEMA },
             messages: [
                 { role: "system", content: SYSTEM_PROMPT },
@@ -159,57 +159,39 @@ askRouter.post("/ask", async (req, res) => {
         return;
     }
 
-    // With ASK_FAST_EFFORT set, try a quick answer first and fall back to the
-    // normal effort when that query is blocked, fails or finds nothing.
-    const efforts = env.ask.fastEffort && env.ask.fastEffort !== env.ask.effort
-        ? [env.ask.fastEffort, env.ask.effort]
-        : [env.ask.effort];
-    for (const [attempt, effort] of efforts.entries()) {
-        const last = attempt === efforts.length - 1;
-        let answer;
-        try {
-            answer = await writeQuery(question, parsedHistory.data, effort);
-        } catch (err) {
-            if (!last) continue;
-            console.error("Ask LLM call failed:", err);
-            res.status(502).json({ error: "The AI service could not be reached. Try again in a moment." });
-            return;
-        }
-        if (answer.kind === "refuse") {
-            res.json({ kind: "refuse", explanation: answer.explanation });
-            return;
-        }
+    let answer;
+    try {
+        answer = await writeQuery(question, parsedHistory.data);
+    } catch (err) {
+        console.error("Ask LLM call failed:", err);
+        res.status(502).json({ error: "The AI service could not be reached. Try again in a moment." });
+        return;
+    }
+    if (answer.kind === "refuse") {
+        res.json({ kind: "refuse", explanation: answer.explanation });
+        return;
+    }
 
-        let sql: string;
-        try {
-            sql = checkSelect(answer.sql);
-        } catch (err) {
-            if (!(err instanceof UnsafeSql)) throw err;
-            if (!last) continue;
+    let sql: string;
+    try {
+        sql = checkSelect(answer.sql);
+    } catch (err) {
+        if (err instanceof UnsafeSql) {
             res.status(422).json({ error: `The generated query was blocked. ${err.message}`, sql: answer.sql });
             return;
         }
+        throw err;
+    }
 
-        try {
-            const table = await runQuery(sql);
-            if (!last && looksEmpty(table.rows)) continue;
-            res.json({ kind: "answer", explanation: answer.explanation, sql, ...table });
-            return;
-        } catch (err) {
-            if (!(err instanceof DatabaseError)) throw err;
-            if (!last) continue;
+    try {
+        const table = await runQuery(sql);
+        res.json({ kind: "answer", explanation: answer.explanation, sql, ...table });
+    } catch (err) {
+        if (err instanceof DatabaseError) {
             const message = err.code === "57014" ? "The query took too long and was stopped." : `The database rejected the query: ${err.message}`;
             res.status(422).json({ error: message, sql });
             return;
         }
+        throw err;
     }
 });
-
-/**
- * True when a result has no rows, or a column that is empty in every row.
- * Used to decide whether a quick first answer is worth a second try.
- */
-function looksEmpty(rows: unknown[][]) {
-    if (rows.length === 0) return true;
-    return rows[0]!.some((_, c) => rows.every((row) => row[c] === null));
-}
