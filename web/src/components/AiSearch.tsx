@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Database, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { askQuestion, askStatusPath, useApiRead } from '../api'
+import { toISO } from '../dates'
 import { Code } from './ui'
 
 export type AiFilter = {
@@ -43,7 +44,11 @@ export default function AiSearch({ value, onChange }: { value: AiFilter | null; 
     const started = performance.now()
     try {
       // Phrase every search as a request for a workstation list, so the query returns service tags.
-      const result = await askQuestion(`Find the workstations that match this search: ${query}`, [], controller.signal)
+      // Today's date and the naming convention let the model answer without reasoning, which halves
+      // the wait (ASK_REASONING_EFFORT=none): otherwise it guesses dates and misses laptops.
+      const prompt = `Today is ${toISO(new Date())}. Workstation names follow SITE-LT-... for laptops and SITE-DT-... for desktops. `
+        + `Find the workstations that match this search: ${query}`
+      const result = await askQuestion(prompt, [], controller.signal)
       const seconds = (performance.now() - started) / 1000
       if (result.kind === 'answer') {
         const col = result.columns.indexOf('service_tag')
