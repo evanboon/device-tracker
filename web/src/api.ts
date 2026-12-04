@@ -220,3 +220,45 @@ export function updateWarranty(serviceTag: string, warrantyExpiry: string) {
     body: JSON.stringify({ warrantyExpiry }),
   })
 }
+
+export type AskResult =
+  | { kind: 'answer'; explanation: string; sql: string; columns: string[]; rows: unknown[][]; truncated: boolean }
+  | { kind: 'refuse'; explanation: string }
+  | { kind: 'error'; error: string; sql?: string }
+
+/**
+ * GET /api/ask
+ * Report whether the server has Ask configured.
+ */
+export const askStatusPath = '/api/ask'
+
+/**
+ * POST /api/ask
+ * Send a plain-English question. Blocked or failed queries come back as
+ * kind "error", with the generated SQL when there was one.
+ */
+export type AskHistoryTurn = { question: string; explanation: string; sql?: string }
+
+export async function askQuestion(question: string, history: AskHistoryTurn[] = [], signal?: AbortSignal): Promise<AskResult> {
+  let response: Response
+  try {
+    response = await fetch('/api/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ question, history }),
+      signal,
+    })
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') throw error
+    return { kind: 'error', error: 'Could not reach the Device Tracker API.' }
+  }
+  const body = await response.json().catch(() => null)
+  if (!response.ok || body === null) {
+    return {
+      kind: 'error',
+      error: typeof body?.error === 'string' ? body.error : `The API returned HTTP ${response.status}.`,
+      ...(typeof body?.sql === 'string' ? { sql: body.sql } : {}),
+    }
+  }
+  return body as AskResult
+}

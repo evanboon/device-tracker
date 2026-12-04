@@ -127,6 +127,30 @@ New entries are marked manual. A change to the expiry also marks the entry manua
 
 Apply [migration 002](database/migrations/002_standalone_warranty_records.sql) before using the warranty-first workflow.
 
+## Ask questions in plain English
+
+`GET /api/ask` returns `{ "enabled": true }` when the server is set up for Ask.
+
+`POST /api/ask` takes `{ "question": "How many spares are at each site?" }` (up to 500 characters). For follow-up questions, the Ask panel also sends `history`: up to 6 earlier turns, each `{ question, explanation, sql? }`. They are only context for the LLM and are never run. The backend sends the question and a description of the `ask.*` reporting views to an LLM through OpenRouter. No inventory rows or personal data are sent. The default model is `openai/gpt-6-luna` with low reasoning effort; set `ASK_MODEL` and `ASK_REASONING_EFFORT` to change them.
+
+The LLM returns either one SELECT or a refusal. It refuses only requests to change data and questions unrelated to the inventory. When a question needs data the views don't store, it uses a stated proxy instead, such as surname patterns. The SELECT then passes three checks:
+
+1. **Guard:** the backend rejects anything that is not a single SELECT or WITH query, and blocks comments, `INTO` and data-changing or slow functions.
+2. **Read-only transaction:** it runs in `BEGIN READ ONLY` with a 5-second statement timeout and at most 200 rows returned.
+3. **Read-only role:** it runs as `itdt_ai_reader`, which can only SELECT from `ask.workstations`, `ask.sites` and `ask.workstation_changes` ([migration 003](database/migrations/003_ask_reporting_views.sql)).
+
+Responses:
+
+| Case | Status | Body |
+| --- | --- | --- |
+| Answer | `200` | `kind: "answer"`, `explanation`, `sql`, `columns`, `rows` (arrays), `truncated` |
+| Request to change data, or a question the views can't answer | `200` | `kind: "refuse"`, `explanation` |
+| Generated SQL blocked or rejected by PostgreSQL | `422` | `error`, `sql` |
+| LLM unreachable | `502` | `error` |
+| Ask not configured | `503` | `error` |
+
+To turn Ask on, apply migration 003, set a password for `itdt_ai_reader`, and add `OPENROUTER_API_KEY`, `ASK_DB_USER` and `ASK_DB_PASSWORD` to `backend/.env`. Without them the Ask panel (the Ask button on the Inventory screen) says it is not set up.
+
 ## Planned backend routes
 
 The current workstation workflow uses the routes above. A site transfer or retirement is a workstation PATCH, and PostgreSQL records its history. The routes below are proposals grouped by the next decisions they depend on.
@@ -137,6 +161,5 @@ The current workstation workflow uses the routes above. A site transfer or retir
 | 2 | Add workstation-scoped replacement exception and replacement event routes once those rules are defined. | Decide how to release a hold, record replacements, and link the outgoing and incoming devices. Define whether a replacement changes status automatically. |
 | 3 | Add `GET /api/workstations/export` if reporting needs a server-generated file or paginated inventory. | Define which columns export and reuse the list filters. The frontend already exports its filtered results. |
 | 4 | Add workbook import preview and commit routes. | Validate rows before any writes. Decide when imports can create devices and which fields each import source owns. |
-| 5 | Add a read-only Ask endpoint once the structured search and reporting rules are stable. | Map requests to supported filters and reports. |
 
 Authentication is a separate prerequisite for using the app with real inventory. Once there is an authenticated identity, the PATCH transaction can pass it to the history trigger as the actor.

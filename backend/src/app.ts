@@ -2,6 +2,7 @@
 
 import express from "express";
 import helmet from "helmet";
+import { askRouter } from "./ask/router.js";
 import { catalogueRouter } from "./catalogue/router.js";
 import { pool } from "./db/pool.js";
 import { warrantyRouter } from "./warranties/router.js";
@@ -54,6 +55,7 @@ app.get("/api/health/db", async (req, res) => {
 app.use("/api", workstationRouter);
 app.use("/api", catalogueRouter);
 app.use("/api", warrantyRouter);
+app.use("/api", askRouter);
 
 
 /**

@@ -1,6 +1,6 @@
 # Frontend integration
 
-Inventory uses the existing Express API to browse, create, edit, and retire workstations. Sites and lists uses the catalogue API. Import and Ask remain disconnected placeholder pages. There is no frontend mock store, fixture inventory, or database fallback.
+Inventory uses the existing Express API to browse, create, edit, and retire workstations. Sites and lists uses the catalogue API. Import remains a disconnected placeholder page. Ask calls `POST /api/ask`. There is no frontend mock store, fixture inventory, or database fallback.
 
 ## Frontend changes
 

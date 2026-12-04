@@ -1,4 +1,4 @@
-/* Render the application shell and switch between inventory and future pages. */
+/* Render the application shell and switch between the inventory and catalogue pages. */
 
 import { useState } from 'react'
 import Inventory from './components/Inventory'
@@ -6,8 +6,6 @@ import SitesAndLists from './components/SitesAndLists'
 
 const NAV = [
   { id: 'inventory', label: 'Inventory' },
-  { id: 'import', label: 'Import' },
-  { id: 'ask', label: 'Ask' },
   { id: 'reference', label: 'Sites and lists' },
 ] as const
 
@@ -22,6 +20,9 @@ function initialScreen(): Screen {
   return NAV.find(({ id }) => id === requested)?.id ?? 'inventory'
 }
 
+// ?screen=ask opens Inventory with the Ask panel showing.
+const openAskOnLoad = new URLSearchParams(window.location.search).get('screen') === 'ask'
+
 /**
  * Show live inventory and catalogues, with placeholders for future pages.
  * Inventory stays mounted so navigation preserves its selection and filters.
@@ -31,7 +32,6 @@ export default function App() {
   const [visitedInventory, setVisitedInventory] = useState(screen === 'inventory')
   const [openTag, setOpenTag] = useState<string | null>(null)
   const [catalogueRevision, setCatalogueRevision] = useState(0)
-  const pageTitle = NAV.find(({ id }) => id === screen)?.label
 
   /**
    * Switch pages and defer inventory requests until the first inventory visit.
@@ -76,16 +76,10 @@ export default function App() {
       <main className="relative min-h-0 flex-1">
         {visitedInventory && (
           <div className={screen === 'inventory' ? 'h-full' : 'hidden'}>
-            <Inventory active={screen === 'inventory'} openTag={openTag} onOpenTag={setOpenTag} catalogueRevision={catalogueRevision} />
+            <Inventory active={screen === 'inventory'} openTag={openTag} onOpenTag={setOpenTag} catalogueRevision={catalogueRevision} initialAsk={openAskOnLoad} />
           </div>
         )}
         {screen === 'reference' && <SitesAndLists onSaved={refreshInventoryCatalogues} />}
-        {(screen === 'import' || screen === 'ask') && (
-          <section className="h-full bg-sheet px-5 py-6">
-            <h1 className="text-2xl font-semibold">{pageTitle}</h1>
-            <p className="mt-1 text-ink-2">This page is not connected yet.</p>
-          </section>
-        )}
       </main>
     </div>
   )
