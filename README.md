@@ -2,7 +2,7 @@
 
 Device Tracker is an IT inventory application. It is designed to replace the Excel inventory workbook with a PostgreSQL database and a web interface.
 
-The web inventory reads through the Express API. Sites and lists uses the catalogue API for maintenance. Import is a placeholder page. Ask answers plain-English questions with read-only SQL (see [API.md](API.md#ask-questions-in-plain-english)).
+The web app reads through the Express API. Summary shows per-site counts like the workbook's Office Summary sheet, and every count opens its records. Inventory has two searches: an instant text search, and AI search, which turns a plain-English description into read-only SQL through `POST /api/ask` (see [API.md](API.md#ask-questions-in-plain-english)) and keeps the matching workstations. Import reads the inventory workbook (.xlsx) or an exported CSV, checks each row, and saves through the existing workstation and warranty routes. Sites and lists uses the catalogue API for maintenance.
 
 ## Project layout
 

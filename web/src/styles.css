@@ -41,6 +41,10 @@
 
   --color-covered: #2e8f7d;
   --color-lapsed: #d68a1f;
+  --color-lapsed-ink: #94580c;
+  /* IT-populated (system) fields, purple like the workbook's auto-populated columns. */
+  --color-system: #6b4fa0;
+  --color-system-wash: #f3effa;
   --color-replace: #9a3e7b;
   --color-review: #c9432c;
   --color-lapsed-wash: #f8ecd6;

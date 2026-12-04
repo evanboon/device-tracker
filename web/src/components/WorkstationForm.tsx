@@ -165,6 +165,7 @@ export default function WorkstationForm({ options, record, siteId, onSaved, onCa
           ))}
         </div>
       </fieldset>
+      <p className="text-sm text-ink-3">Only Site IT fields can be changed here. Workstation name, model, users from sign-ins, OS and warranty dates are IT populated.</p>
       {error && (!error.field || !Object.hasOwn(draft, error.field)) && <p className="text-review" role="alert">{error.message}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className="btn" disabled={saving} onClick={onCancel}>Cancel</button>

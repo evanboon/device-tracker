@@ -131,7 +131,7 @@ Apply [migration 002](database/migrations/002_standalone_warranty_records.sql) b
 
 `GET /api/ask` returns `{ "enabled": true }` when the server is set up for Ask.
 
-`POST /api/ask` takes `{ "question": "How many spares are at each site?" }` (up to 500 characters). For follow-up questions, the Ask panel also sends `history`: up to 6 earlier turns, each `{ question, explanation, sql? }`. They are only context for the LLM and are never run. The backend sends the question and a description of the `ask.*` reporting views to an LLM through OpenRouter. No inventory rows or personal data are sent. The default model is `openai/gpt-6-luna` with low reasoning effort; set `ASK_MODEL` and `ASK_REASONING_EFFORT` to change them.
+`POST /api/ask` takes `{ "question": "How many spares are at each site?" }` (up to 500 characters). The route also accepts an optional `history` of up to 6 earlier turns, each `{ question, explanation, sql? }`, which are only context for the LLM and are never run. The frontend's AI search sends each search on its own, without history, and keeps the rows' `service_tag` values as its filter. The backend sends the question and a description of the `ask.*` reporting views to an LLM through OpenRouter. No inventory rows or personal data are sent. The default model is `openai/gpt-6-luna` with low reasoning effort; set `ASK_MODEL` and `ASK_REASONING_EFFORT` to change them.
 
 The LLM returns either one SELECT or a refusal. It refuses only requests to change data and questions unrelated to the inventory. When a question needs data the views don't store, it uses a stated proxy instead, such as surname patterns. The SELECT then passes three checks:
 
@@ -149,7 +149,7 @@ Responses:
 | LLM unreachable | `502` | `error` |
 | Ask not configured | `503` | `error` |
 
-To turn Ask on, apply migration 003, set a password for `itdt_ai_reader`, and add `OPENROUTER_API_KEY`, `ASK_DB_USER` and `ASK_DB_PASSWORD` to `backend/.env`. Without them the Ask panel (the Ask button on the Inventory screen) says it is not set up.
+To turn Ask on, apply migration 003, set a password for `itdt_ai_reader`, and add `OPENROUTER_API_KEY`, `ASK_DB_USER` and `ASK_DB_PASSWORD` to `backend/.env`. Without them the AI search box on the Inventory screen says it is not set up.
 
 ## Planned backend routes
 

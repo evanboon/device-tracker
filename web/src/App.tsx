@@ -1,10 +1,12 @@
-/* Render the application shell and switch between the inventory and catalogue pages. */
+/* Render the application shell and switch between the summary, inventory and catalogue pages. */
 
 import { useState } from 'react'
 import Inventory from './components/Inventory'
 import SitesAndLists from './components/SitesAndLists'
+import Summary, { type InventoryView } from './components/Summary'
 
 const NAV = [
+  { id: 'summary', label: 'Summary' },
   { id: 'inventory', label: 'Inventory' },
   { id: 'reference', label: 'Sites and lists' },
 ] as const
@@ -13,15 +15,12 @@ type Screen = (typeof NAV)[number]['id']
 
 /**
  * Pick a page from the optional screen URL parameter.
- * Unknown page names fall back to inventory.
+ * Unknown page names fall back to the summary, which opens like the workbook's Office Summary sheet.
  */
 function initialScreen(): Screen {
   const requested = new URLSearchParams(window.location.search).get('screen')
-  return NAV.find(({ id }) => id === requested)?.id ?? 'inventory'
+  return NAV.find(({ id }) => id === requested)?.id ?? 'summary'
 }
-
-// ?screen=ask opens Inventory with the Ask panel showing.
-const openAskOnLoad = new URLSearchParams(window.location.search).get('screen') === 'ask'
 
 /**
  * Show live inventory and catalogues, with placeholders for future pages.
@@ -32,6 +31,8 @@ export default function App() {
   const [visitedInventory, setVisitedInventory] = useState(screen === 'inventory')
   const [openTag, setOpenTag] = useState<string | null>(null)
   const [catalogueRevision, setCatalogueRevision] = useState(0)
+  // A drill-down from the Summary page. The nonce re-applies the same view if it is chosen twice.
+  const [view, setView] = useState<(InventoryView & { nonce: number }) | null>(null)
 
   /**
    * Switch pages and defer inventory requests until the first inventory visit.
@@ -44,6 +45,15 @@ export default function App() {
   /**
    * Invalidate inventory labels and form choices after a catalogue save.
    */
+  /**
+   * Open the inventory on the site and count chosen on the Summary page.
+   */
+  function openView(next: InventoryView) {
+    setView((current) => ({ ...next, nonce: (current?.nonce ?? 0) + 1 }))
+    setOpenTag(null)
+    navigate('inventory')
+  }
+
   function refreshInventoryCatalogues() {
     setCatalogueRevision((revision) => revision + 1)
   }
@@ -76,9 +86,10 @@ export default function App() {
       <main className="relative min-h-0 flex-1">
         {visitedInventory && (
           <div className={screen === 'inventory' ? 'h-full' : 'hidden'}>
-            <Inventory active={screen === 'inventory'} openTag={openTag} onOpenTag={setOpenTag} catalogueRevision={catalogueRevision} initialAsk={openAskOnLoad} />
+            <Inventory active={screen === 'inventory'} openTag={openTag} onOpenTag={setOpenTag} catalogueRevision={catalogueRevision} view={view} />
           </div>
         )}
+        {screen === 'summary' && <Summary onOpen={openView} revision={catalogueRevision} />}
         {screen === 'reference' && <SitesAndLists onSaved={refreshInventoryCatalogues} />}
       </main>
     </div>
