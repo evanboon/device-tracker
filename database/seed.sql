@@ -1,134 +1,124 @@
---
--- PostgreSQL database dump
---
+-- Fictional workstation inventory based on the sanitized sample workbook.
+-- Load into a fresh development database after the schema migrations.
+BEGIN;
 
+INSERT INTO public.department (department_id, department_name) VALUES
+    (1, 'Communications'), (2, 'Finance'), (3, 'IT'),
+    (4, 'Human Resources'), (5, 'Member Services'), (6, 'Operations'),
+    (7, 'Administration'), (8, 'Training');
 
--- Dumped from database version 17.12 (Debian 17.12-0+deb13u1)
--- Dumped by pg_dump version 17.12
+INSERT INTO public.device_model (model_id, manufacturer, model_name) VALUES
+    (1, 'Dell', 'Latitude 5450'), (2, 'Dell', 'Latitude 5440'),
+    (3, 'Dell', 'Latitude 5430'), (4, 'Dell', 'Latitude 5420'),
+    (5, 'Dell', 'OptiPlex 7020'), (6, 'Dell', 'OptiPlex 7010'),
+    (7, 'Dell', 'OptiPlex 7090'), (8, 'Dell', 'Precision 3581'),
+    (9, 'Dell', 'Latitude 5550'), (10, 'Dell', 'Latitude 5540');
 
-SET statement_timeout = 0;
-SET lock_timeout = 0;
-SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
-SET client_encoding = 'UTF8';
-SET standard_conforming_strings = on;
-SELECT pg_catalog.set_config('search_path', '', false);
-SET check_function_bodies = false;
-SET xmloption = content;
-SET client_min_messages = warning;
-SET row_security = off;
+INSERT INTO public.member_centre (centre_id, centre_name, site_code, city, province_state) VALUES
+    (1, 'Winnipeg',  'WIN', 'Winnipeg',  'MB'),
+    (2, 'Edmonton',  'EDM', 'Edmonton',  'AB'),
+    (3, 'Kelowna',   'KEL', 'Kelowna',   'BC'),
+    (4, 'Langley',   'LAN', 'Langley',   'BC'),
+    (5, 'Grimsby',   'GRI', 'Grimsby',   'ON'),
+    (6, 'Calgary',   'CAL', 'Calgary',   'AB'),
+    (7, 'Cambridge', 'CAM', 'Cambridge', 'ON');
 
---
--- Data for Name: department; Type: TABLE DATA; Schema: public; Owner: -
---
+CREATE TEMP TABLE seed_devices ON COMMIT DROP AS
+WITH site_sizes (centre_id, device_count) AS (
+    VALUES (1, 72), (2, 82), (3, 64), (4, 110), (5, 48), (6, 96), (7, 88)
+), numbered AS (
+    SELECT s.centre_id, s.site_code, slot,
+           row_number() OVER (ORDER BY s.centre_id, slot)::int AS device_no
+    FROM site_sizes
+    JOIN public.member_centre s USING (centre_id)
+    CROSS JOIN LATERAL generate_series(1, site_sizes.device_count) AS slots(slot)
+), profiles AS (
+    SELECT *,
+           (ARRAY['Avery', 'Jordan', 'Casey', 'Morgan', 'Taylor', 'Riley', 'Quinn', 'Jamie',
+                  'Emery', 'Cameron', 'Skyler', 'Drew', 'Rowan', 'Parker', 'Sam', 'Reese'])
+               [1 + (device_no * 7 % 16)] || ' ' ||
+           (ARRAY['Example', 'Sample', 'North', 'Lane', 'Reed', 'Rivera', 'Blake', 'Finch',
+                  'Vale', 'Park', 'Stone', 'Wells', 'Frost', 'Harper', 'Ellis', 'Brooks', 'Patel'])
+               [1 + (device_no * 11 % 17)] AS person,
+           CASE
+               WHEN device_no % 20 < 2 THEN 'Retired'
+               WHEN device_no % 20 < 5 THEN 'Spare'
+               WHEN device_no % 20 < 7 THEN 'Needs Review'
+               ELSE 'Active'
+           END AS status,
+           (CURRENT_DATE + make_interval(months => (device_no * 31 % 72) - 36))::date AS warranty_expiry
+    FROM numbered
+)
+SELECT *,
+       -- A permuted prefix ensures uniqueness. A hash supplies random-looking letters.
+       lpad(((device_no * 613 + 137) % 1000)::text, 3, '0') ||
+           translate(substr(md5('workstation-' || device_no), 1, 4), '0123456789abcdef', 'ABCDEFGHIJKLMNOP') AS service_tag,
+       (warranty_expiry - interval '3 years')::date AS purchase_date
+FROM profiles;
 
-INSERT INTO public.department VALUES (1, 'IT');
-INSERT INTO public.department VALUES (2, 'Finance');
-INSERT INTO public.department VALUES (3, 'Member Services');
-INSERT INTO public.department VALUES (4, 'Human Resources');
+INSERT INTO public.workstation (
+    service_tag, workstation_name, centre_id, department_id, model_id, po_number,
+    primary_user, assigned_user, status, work_location, last_imaged_date, last_login_date,
+    os_version, created_at, updated_at, notes
+)
+SELECT service_tag,
+       site_code || CASE WHEN device_no % 4 = 0 THEN '-DT-' ELSE '-LT-' END || lpad(slot::text, 3, '0'),
+       centre_id,
+       CASE WHEN status NOT IN ('Spare', 'Retired') AND device_no % 19 <> 0 THEN 1 + device_no * 5 % 8 END,
+       CASE WHEN device_no % 43 <> 0 THEN
+           CASE WHEN device_no % 4 = 0 THEN 5 + device_no % 3
+                ELSE (ARRAY[1, 2, 3, 4, 8, 9, 10])[1 + device_no * 7 % 13 % 7] END
+       END,
+       'PO-' || (24000 + (device_no - 1) / 6),
+       CASE WHEN status = 'Spare' THEN NULL ELSE person END,
+       CASE WHEN status IN ('Active', 'Needs Review') AND device_no % 17 <> 0 THEN person END,
+       status,
+       CASE WHEN status IN ('Spare', 'Retired') OR device_no % 5 < 3 THEN 'Office' ELSE 'Remote' END,
+       purchase_date + 7,
+       CASE WHEN status <> 'Spare' THEN
+           greatest(purchase_date + 7, CURRENT_DATE -
+              CASE WHEN status = 'Retired' OR device_no % 13 = 0 THEN 100 + device_no % 250
+                   ELSE device_no % 30 END) + time '09:00'
+       END,
+       CASE WHEN warranty_expiry < CURRENT_DATE - interval '1 year' THEN 'Windows 10 Enterprise 22H2'
+            WHEN device_no % 3 = 0 THEN 'Windows 11 Enterprise 23H2'
+            ELSE 'Windows 11 Enterprise 24H2' END,
+       purchase_date,
+       CURRENT_TIMESTAMP,
+       CASE WHEN status = 'Needs Review' AND device_no % 3 = 0 THEN 'Confirm current assignment with site IT.' END
+FROM seed_devices;
 
+INSERT INTO public.warranty (service_tag, warranty_expiry, eligible_replace_date, is_manually_populated)
+SELECT service_tag, warranty_expiry, (warranty_expiry + interval '1 year')::date, device_no % 9 = 0
+FROM seed_devices
+WHERE device_no % 11 <> 0;
 
---
--- Data for Name: device_model; Type: TABLE DATA; Schema: public; Owner: -
---
+-- Purchase entries that can be matched when a workstation is added later.
+INSERT INTO public.warranty (service_tag, warranty_expiry, eligible_replace_date, is_manually_populated)
+SELECT lpad(((device_no * 613 + 137) % 1000)::text, 3, '0') ||
+           translate(substr(md5('workstation-' || device_no), 1, 4), '0123456789abcdef', 'ABCDEFGHIJKLMNOP'),
+       (CURRENT_DATE + interval '3 years')::date, (CURRENT_DATE + interval '4 years')::date, true
+FROM generate_series(561, 574) AS purchases(device_no);
 
-INSERT INTO public.device_model VALUES (1, 'Dell', 'Latitude 5450');
-INSERT INTO public.device_model VALUES (2, 'Dell', 'OptiPlex 7020');
-INSERT INTO public.device_model VALUES (3, 'Lenovo', 'ThinkPad T14 Gen 5');
-INSERT INTO public.device_model VALUES (4, 'HP', 'EliteBook 840 G11');
+INSERT INTO public.replacement_exception (service_tag, reason, added_by, date_flagged)
+SELECT service_tag,
+       CASE WHEN device_no % 2 = 0 THEN 'Keep until the replacement is ready.'
+            ELSE 'Required for legacy software until the next upgrade.' END,
+       'Site IT', CURRENT_DATE - 30
+FROM seed_devices
+WHERE status IN ('Active', 'Needs Review') AND device_no % 17 = 0;
 
+INSERT INTO public.workstation_history (
+    service_tag, change_field, old_value, new_value, change_source, changed_by, change_timestamp
+)
+SELECT w.service_tag, 'assigned_user', NULL, w.assigned_user, 'Manual edit', 'Site IT',
+       greatest(d.purchase_date + 7, CURRENT_DATE - 21) + time '10:00'
+FROM seed_devices d
+JOIN public.workstation w USING (service_tag)
+WHERE w.assigned_user IS NOT NULL AND d.device_no % 7 = 0;
 
---
--- Data for Name: member_centre; Type: TABLE DATA; Schema: public; Owner: -
---
+SELECT setval('public.department_department_id_seq', max(department_id)) FROM public.department;
+SELECT setval('public.device_model_model_id_seq', max(model_id)) FROM public.device_model;
+SELECT setval('public.member_centre_centre_id_seq', max(centre_id)) FROM public.member_centre;
 
-INSERT INTO public.member_centre VALUES (1, 'Langley Centre', 'LAN', 'Langley', 'BC', true, '2026-11-26 01:18:19.490511');
-INSERT INTO public.member_centre VALUES (2, 'Calgary Centre', 'CGY', 'Calgary', 'AB', true, '2026-11-26 01:18:19.490511');
-INSERT INTO public.member_centre VALUES (3, 'Winnipeg Centre', 'WPG', 'Winnipeg', 'MB', true, '2026-11-26 01:18:19.490511');
-
-
---
--- Data for Name: workstation; Type: TABLE DATA; Schema: public; Owner: -
---
-
-INSERT INTO public.workstation VALUES ('ABC1235', 'LAN-DT-002', 1, 2, 2, 'PO-1001', 'Sam Patel', 'Active', 'Desk 12', '2024-03-02', '2026-11-24 09:02:00', 'Windows 11 23H2', '2026-11-26 01:18:19.490511', '2026-11-26 01:18:19.490511');
-INSERT INTO public.workstation VALUES ('DEF5678', 'CGY-LT-001', 2, 3, 3, 'PO-1042', 'Alex Morgan', 'Active', 'Remote', '2025-01-10', '2026-11-18 14:45:00', 'Windows 11 24H2', '2026-11-26 01:18:19.490511', '2026-11-26 01:18:19.490511');
-INSERT INTO public.workstation VALUES ('GHI9012', 'WPG-LT-001', 3, 4, 4, 'PO-0987', 'Riley Chen', 'Needs Review', 'Office 3', '2022-06-20', '2026-08-01 10:15:00', 'Windows 10 22H2', '2026-11-26 01:18:19.490511', '2026-11-26 01:18:19.490511');
-INSERT INTO public.workstation VALUES ('DEF5679', 'CGY-LT-002', 2, NULL, 3, 'PO-1042', NULL, 'Spare', 'Storage', '2025-01-10', NULL, 'Windows 11 24H2', '2026-11-26 01:18:19.490511', '2026-11-26 01:18:19.490511');
-INSERT INTO public.workstation VALUES ('GHI9013', NULL, 3, NULL, 1, 'PO-0750', NULL, 'Retired', NULL, '2020-02-11', '2024-12-01 16:20:00', 'Windows 10 22H2', '2026-11-26 01:18:19.490511', '2026-11-26 01:18:19.490511');
-INSERT INTO public.workstation VALUES ('ABC1234', 'LAN-LT-001A', 1, 1, 1, 'PO-1001', 'Taylor Brooks', 'Active', 'Office 101', '2025-09-15', '2026-11-20 08:31:00', 'Windows 11 24H2', '2026-11-26 01:18:19.490511', '2026-11-26 01:18:19.490511');
-
-
---
--- Data for Name: replacement_exception; Type: TABLE DATA; Schema: public; Owner: -
---
-
-INSERT INTO public.replacement_exception VALUES (1, 'GHI9012', 'Runs legacy accounting software; keep until vendor upgrade.', 'IT Admin', '2026-10-05');
-
-
---
--- Data for Name: warranty; Type: TABLE DATA; Schema: public; Owner: -
---
-
-INSERT INTO public.warranty VALUES (1, 'ABC1234', '2028-09-01', '2029-09-01', false);
-INSERT INTO public.warranty VALUES (2, 'ABC1235', '2027-02-15', '2028-02-15', false);
-INSERT INTO public.warranty VALUES (3, 'DEF5678', '2027-12-31', '2028-12-31', false);
-INSERT INTO public.warranty VALUES (4, 'DEF5679', '2027-12-31', '2028-12-31', false);
-INSERT INTO public.warranty VALUES (5, 'GHI9012', '2025-06-01', '2026-06-01', true);
-INSERT INTO public.warranty VALUES (6, 'GHI9013', '2023-02-01', '2024-02-01', false);
-
-
---
--- Data for Name: workstation_history; Type: TABLE DATA; Schema: public; Owner: -
---
-
-INSERT INTO public.workstation_history VALUES (1, 'ABC1234', 'LAN-LT-001', 'Jordan Lee', 'Active', 'Office 101', 'seed-script', '2026-11-26 01:18:19.490511');
-
-
---
--- Name: department_department_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.department_department_id_seq', 4, true);
-
-
---
--- Name: device_model_model_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.device_model_model_id_seq', 4, true);
-
-
---
--- Name: member_centre_centre_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.member_centre_centre_id_seq', 3, true);
-
-
---
--- Name: replacement_exception_exception_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.replacement_exception_exception_id_seq', 1, true);
-
-
---
--- Name: warranty_warranty_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.warranty_warranty_id_seq', 6, true);
-
-
---
--- Name: workstation_history_history_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.workstation_history_history_id_seq', 1, true);
-
-
---
--- PostgreSQL database dump complete
---
-
-
+COMMIT;

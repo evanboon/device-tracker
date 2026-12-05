@@ -1,16 +1,17 @@
 /* List live workstations and apply the inventory view to the returned records. */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Download, Search, SlidersHorizontal, Upload, X } from 'lucide-react'
-import { useApiRead, type Status, type WorkstationOptions, type WorkstationRecord } from '../api'
-import { fmtMonth, toISO } from '../dates'
-import { BUCKETS, SUMMARY_COLUMNS, countBuckets, lifecycle, type BucketId, type LifeState } from '../lifecycle'
-import { Code, StatusPill } from './ui'
-import AiSearch, { AiResult, type AiFilter } from './AiSearch'
-import ImportPanel from './ImportPanel'
-import type { InventoryView } from './Summary'
-import Detail from './Detail'
-import WorkstationForm from './WorkstationForm'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { ArrowDown, ArrowUp, Download, SlidersHorizontal, Upload, X } from 'lucide-react'
+import { useApiRead } from '../../api/useApiRead'
+import { type WorkstationOptions, type WorkstationRecord } from '../../api/workstations'
+import { fmtMonth, toISO } from '../../lib/dates'
+import { BUCKETS, SUMMARY_COLUMNS, countBuckets, lifecycle, type BucketId, type InventoryView, type LifeState } from '../../domain/lifecycle'
+import { siteColor } from '../../domain/siteColors'
+import { Code, StatusPill } from '../../components/RecordDisplay'
+import InventorySearch, { AiResult, type AiFilter, type SearchMode } from './InventorySearch'
+import ImportPanel from '../import/ImportPanel'
+import WorkstationDetail from './WorkstationDetail'
+import AddWorkstationPane from './AddWorkstationPane'
 
 const LIFE_COLOR: Record<LifeState, string> = {
   covered: 'var(--color-covered)',
@@ -30,18 +31,20 @@ const STRIP_TONE: Partial<Record<BucketId, string>> = {
 
 type Row = { w: WorkstationRecord; modelLabel: string; life: LifeState; haystack: string }
 
-type SortKey = 'name' | 'user' | 'model' | 'site' | 'warranty'
+type SortKey = 'name' | 'user' | 'status' | 'model' | 'site' | 'warranty'
 /**
  * Pick a sortable value and place missing assignees and dates last in ascending order.
  */
 const sortValue = (r: Row, k: SortKey) =>
   k === 'name' ? r.w.name ?? r.w.serviceTag
   : k === 'user' ? r.w.assignedUser ?? '￿'
+  : k === 'status' ? r.w.status
   : k === 'model' ? r.modelLabel
   : k === 'site' ? r.w.site.code
   : r.w.warranty?.expiry ?? '9999'
 
 const ROW_H = 56
+const WORKSTATION_FILTERS: BucketId[] = [...SUMMARY_COLUMNS, 'retired']
 
 /**
  * Summarize the stored warranty dates and current replacement hold.
@@ -61,7 +64,7 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
   active: boolean
   view: (InventoryView & { nonce: number }) | null
   openTag: string | null
-  onOpenTag: (tag: string | null) => void
+  onOpenTag: Dispatch<SetStateAction<string | null>>
   catalogueRevision: number
 }) {
   const inventory = useApiRead<WorkstationRecord[]>('/api/workstations', catalogueRevision)
@@ -72,8 +75,8 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
   const [importing, setImporting] = useState(false)
   // AI search narrows the list to the service tags its read-only query returned.
   const [ai, setAi] = useState<AiFilter | null>(null)
-  // A summary count (FR-06). Selecting it filters the list to the records it counted.
-  const [bucket, setBucket] = useState<BucketId | null>(view?.bucket ?? null)
+  // Use the same bucket for quick filters and Summary drill-downs.
+  const [bucket, setBucket] = useState<BucketId | null>(view ? view.bucket : 'total')
   /**
    * Prepare searchable text and lifecycle labels when the API response changes.
    */
@@ -89,14 +92,25 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
   }, [inventory.state, today])
   const locations = useMemo(() => [...new Set(rows.flatMap(({ w }) => w.location ? [w.location] : []))].sort(), [rows])
   const [siteId, setSiteId] = useState<number | null>(view?.siteId ?? null)
-  const [status, setStatus] = useState<Status | null>(null)
   const [query, setQuery] = useState('')
+  const [searchMode, setSearchMode] = useState<SearchMode>('keyword')
   const [deptId, setDeptId] = useState<number | null>(null)
   const [location_, setLocation] = useState<string | null>(null)
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'name', dir: 1 })
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'user', dir: 1 })
   const [showFilters, setShowFilters] = useState(false)
   const [creating, setCreating] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const filtersRef = useRef<HTMLDivElement>(null)
+  const filtersButton = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!active || !showFilters) return
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !filtersRef.current?.contains(event.target)) setShowFilters(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [active, showFilters])
 
   /**
    * Apply a drill-down from the Summary page: its site and count, with nothing else hiding records.
@@ -105,10 +119,10 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
     if (!view) return
     setSiteId(view.siteId)
     setBucket(view.bucket)
-    setStatus(null)
     setDeptId(null)
     setLocation(null)
     setQuery('')
+    setSearchMode('keyword')
     setAi(null)
   }, [view])
 
@@ -118,56 +132,58 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
   function showCreated(record: WorkstationRecord) {
     setCreating(false)
     setSiteId(record.site.id)
-    setStatus(null)
     setDeptId(null)
     setLocation(null)
     setBucket(null)
     setAi(null)
+    setSearchMode('keyword')
     setQuery(record.serviceTag)
     onOpenTag(record.serviceTag)
     inventory.retry()
   }
 
   const inSite = useMemo(() => (siteId ? rows.filter((r) => r.w.site.id === siteId) : rows), [rows, siteId])
-  const counts = useMemo(() => countBuckets(inSite.map((r) => r.w), SUMMARY_COLUMNS, today), [inSite, today])
-
-  /**
-   * Apply the filters together and break sort ties using the service tag.
-   */
-  const list = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    // Site, status, and search share one live inventory response. Leaving
-    // status unset includes retired devices at the selected site.
-    const out = inSite.filter(
-      (r) =>
-        (!needle || r.haystack.includes(needle)) &&
-        (!ai?.tags || ai.tags.has(r.w.serviceTag)) &&
-        (!bucket || BUCKETS[bucket].test(r.w, today)) &&
-        (!status || r.w.status === status) &&
-        (!deptId || r.w.department?.id === deptId) &&
-        (!location_ || r.w.location === location_),
+  // Count and display rows from the same site, search, and advanced-filter scope.
+  // Each quick filter then applies its own predicate to that shared set.
+  const matchingRows = useMemo(() => {
+    const needle = searchMode === 'keyword' ? query.trim().toLowerCase() : ''
+    return inSite.filter((r) =>
+      (!needle || r.haystack.includes(needle)) &&
+      (!ai?.tags || ai.tags.has(r.w.serviceTag)) &&
+      (!deptId || r.w.department?.id === deptId) &&
+      (!location_ || r.w.location === location_),
     )
+  }, [inSite, query, searchMode, ai, deptId, location_])
+  const counts = useMemo(() => countBuckets(matchingRows.map((r) => r.w), SUMMARY_COLUMNS, today), [matchingRows, today])
+
+  const list = useMemo(() => {
+    const out = bucket ? matchingRows.filter((r) => BUCKETS[bucket].test(r.w, today)) : [...matchingRows]
     return out.sort((a, b) => {
       const x = sortValue(a, sort.key), y = sortValue(b, sort.key)
       return (x < y ? -1 : x > y ? 1 : a.w.serviceTag.localeCompare(b.w.serviceTag)) * sort.dir
     })
-  }, [inSite, status, query, deptId, location_, sort, ai, bucket, today])
+  }, [matchingRows, sort, bucket, today])
 
-  // Windowed rendering: only the rows on screen are in the DOM.
+  // Render the visible window and nearby rows. Spacers preserve the full scroll height.
   const scroller = useRef<HTMLDivElement>(null)
   const [scrollTop, setScrollTop] = useState(0)
   const [height, setHeight] = useState(600)
   useEffect(() => {
     const el = scroller.current!
-    const ro = new ResizeObserver(() => setHeight(el.clientHeight))
+    const ro = new ResizeObserver(() => {
+      setHeight(el.clientHeight)
+      setScrollTop(el.scrollTop)
+    })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 })
-  }, [status, siteId, query, deptId, location_, sort, ai, bucket])
-  const first = Math.max(0, Math.floor(scrollTop / ROW_H) - 6)
-  const last = Math.min(list.length, Math.ceil((scrollTop + height) / ROW_H) + 6)
+  }, [siteId, query, deptId, location_, sort, ai, bucket])
+  const visibleCount = list.length
+  const windowTop = Math.min(scrollTop, Math.max(0, visibleCount * ROW_H - height))
+  const first = Math.max(0, Math.floor(windowTop / ROW_H) - 6)
+  const last = Math.min(visibleCount, Math.ceil((windowTop + height) / ROW_H) + 6)
 
   const selectedIndex = list.findIndex((r) => r.w.serviceTag === openTag)
   const openedInitialRecord = useRef(false)
@@ -212,7 +228,6 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
    */
   const exportCsv = () => {
     const head = ['Service tag', 'Workstation name', 'Site', 'Department', 'Model', 'Assigned user', 'Status', 'Work location', 'Warranty ends', 'Replacement eligible', 'Last sign-in']
-    // Neutralize spreadsheet formula prefixes in live text before escaping CSV.
     /**
      * Quote a CSV value and neutralize text that spreadsheets could treat as a formula.
      */
@@ -248,22 +263,50 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
   )
 
   const dept = departments.find((d) => d.id === deptId)
-  const filterCount = (deptId ? 1 : 0) + (location_ ? 1 : 0) + (status ? 1 : 0)
+  const filterCount = (deptId ? 1 : 0) + (location_ ? 1 : 0)
   /**
    * Clear every filter that can hide records, including AI search and a selected count.
    */
-  const clearAll = () => { setSiteId(null); setStatus(null); setDeptId(null); setLocation(null); setBucket(null); setAi(null); setQuery('') }
+  const clearAll = () => { setSiteId(null); setDeptId(null); setLocation(null); setBucket(null); setAi(null); setQuery(''); setSearchMode('keyword') }
 
   return (
-    <div className="flex h-full">
-      <section className="list flex min-w-0 flex-1 flex-col bg-sheet" aria-label="Workstations">
-        <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3">
-          <h1 className="text-2xl font-semibold">Workstations</h1>
-          <div className="flex flex-wrap justify-end gap-2">
-            <button type="button" className="btn btn-quiet text-ink-2" aria-expanded={importing} onClick={() => setImporting((o) => !o)} title="Import workstations from a spreadsheet"><Upload size={15} />Import</button>
-            <button className="btn btn-quiet text-ink-2" disabled={inventory.state.phase !== 'ready'} onClick={exportCsv} title="Download the current list as a CSV file Excel can open"><Download size={15} />Export</button>
-            <button type="button" className="btn" disabled={!sites.some((site) => site.active) || creating} onClick={() => setCreating(true)}>Add workstation</button>
+    <div className="flex h-full min-h-0">
+      <section className="list flex min-h-0 min-w-0 flex-1 flex-col bg-sheet" aria-labelledby="inventory-title">
+        <div className="shrink-0 border-b border-rule bg-chassis">
+          <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3">
+            <h1 id="inventory-title" className="text-2xl font-semibold">Inventory</h1>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" className="btn btn-quiet text-ink-2" aria-expanded={importing} onClick={() => setImporting((o) => !o)} title="Import workstations from a spreadsheet"><Upload size={15} />Import</button>
+              <button className="btn btn-quiet text-ink-2" disabled={inventory.state.phase !== 'ready'} onClick={exportCsv} title="Download the current list as a CSV file Excel can open"><Download size={15} />Export</button>
+              <button type="button" className="btn" disabled={!sites.some((site) => site.active) || creating} onClick={() => setCreating(true)}>Add workstation</button>
+            </div>
           </div>
+
+          {/* These buttons filter one list. aria-pressed identifies the site in use. */}
+          <nav aria-label="Inventory sites" className="flex gap-2 overflow-x-auto px-5">
+            {[{ id: null, name: 'All sites', color: null }, ...sites].map((choice) => {
+              const selected = choice.id === siteId
+              const color = choice.id === null
+                ? 'var(--color-petrol-deep)'
+                : `color-mix(in srgb, ${siteColor(choice.id, choice.color)} 78%, var(--color-ink))`
+              return (
+                <button
+                  key={choice.id ?? 'all'}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => {
+                    setSiteId(choice.id)
+                    onOpenTag(null)
+                  }}
+                  className={`relative flex-none px-3 pt-1.5 pb-2.5 text-sm whitespace-nowrap focus-visible:outline-offset-[-3px] ${selected ? 'font-semibold text-ink' : 'text-ink-2 hover:text-ink'}`}
+                >
+                  {choice.name}
+                  {selected && <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] rounded-t"
+                    style={{ backgroundColor: color }} />}
+                </button>
+              )
+            })}
+          </nav>
         </div>
 
         {importing && (
@@ -275,41 +318,69 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
           />
         )}
 
-        {creating && options.state.phase === 'ready' && (
-          <section className="max-h-[50%] flex-none overflow-y-auto border-b border-rule px-5 py-4">
-            <h2 className="mb-3 text-lg font-semibold">Add workstation</h2>
-            <WorkstationForm options={options.state.data} siteId={sites.find((site) => site.id === siteId && site.active)?.id} onSaved={showCreated} onCancel={() => setCreating(false)} />
-          </section>
-        )}
-
         {options.state.phase === 'error' && <div className="flex items-center gap-3 px-5 pb-3" role="alert">
           <span>Site and department choices could not load. {options.state.message}</span>
           <button className="btn btn-sm" onClick={options.retry}>Retry choices</button>
         </div>}
 
-        {/* These buttons filter one list. aria-pressed identifies the site in use. */}
-        <nav aria-label="Inventory sites" className="flex gap-5 overflow-x-auto border-b border-rule px-5">
-          {[{ id: null, name: 'All sites' }, ...sites].map((choice) => {
-            const selected = choice.id === siteId
-            return (
-              <button
-                key={choice.id ?? 'all'}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => {
-                  setSiteId(choice.id)
-                  onOpenTag(null)
-                }}
-                className={`flex-none border-b-2 pt-1 pb-2.5 whitespace-nowrap ${selected ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-2 hover:text-ink'}`}
-              >
-                {choice.name}
-              </button>
-            )
-          })}
-        </nav>
+        <div className="flex shrink-0 items-center gap-2 px-5 py-3">
+          <InventorySearch mode={searchMode} onModeChange={setSearchMode} query={query}
+            onQueryChange={setQuery} inputRef={searchRef} onResult={setAi} />
+          <div ref={filtersRef} className="relative shrink-0" onKeyDown={(event) => {
+            if (event.key === 'Escape' && showFilters) {
+              event.preventDefault()
+              setShowFilters(false)
+              filtersButton.current?.focus()
+            }
+          }}>
+            <button ref={filtersButton} type="button" aria-expanded={showFilters}
+              aria-controls={showFilters ? 'inventory-filters' : undefined}
+              className={`btn h-9 ${showFilters || filterCount ? 'bg-petrol-wash text-petrol-deep' : 'text-ink-2'}`}
+              onClick={() => setShowFilters((open) => !open)}>
+              <SlidersHorizontal size={15} aria-hidden="true" />Filters
+              {filterCount > 0 && <span className="tnum text-xs">· {filterCount}</span>}
+            </button>
+            {showFilters && (
+              <div id="inventory-filters" role="group" aria-label="Inventory filters"
+                className="absolute right-0 top-full z-20 mt-1 grid w-72 max-w-[calc(100vw-2.5rem)] gap-3 rounded-md border border-rule bg-sheet p-3 shadow-lg">
+                <label className="grid gap-1 text-sm text-ink-2">
+                  Workstations
+                  <select className="input !h-8" value={bucket ?? ''}
+                    onChange={(event) => setBucket(event.target.value ? event.target.value as BucketId : null)}>
+                    <option value="">All workstations</option>
+                    {WORKSTATION_FILTERS.map((id) => <option key={id} value={id}>{BUCKETS[id].label}</option>)}
+                    {bucket && !WORKSTATION_FILTERS.includes(bucket) && <option value={bucket}>{BUCKETS[bucket].label}</option>}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-sm text-ink-2">
+                  Department
+                  <select className="input !h-8" value={deptId ?? ''} onChange={(event) => setDeptId(event.target.value ? Number(event.target.value) : null)}>
+                    <option value="">Any department</option>
+                    {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-sm text-ink-2">
+                  Work location
+                  <select className="input !h-8" value={location_ ?? ''} onChange={(event) => setLocation(event.target.value || null)}>
+                    <option value="">Any work location</option>
+                    {locations.map((location) => <option key={location}>{location}</option>)}
+                  </select>
+                </label>
+                <div className="flex justify-between gap-2">
+                  <button type="button" className="btn btn-quiet btn-sm" disabled={!bucket && !filterCount}
+                    onClick={() => { setBucket(null); setDeptId(null); setLocation(null) }}>Clear filters</button>
+                  <button type="button" className="btn btn-sm" onClick={() => {
+                    setShowFilters(false)
+                    filtersButton.current?.focus()
+                  }}>Done</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Counts for the selected site, like the header row of each workbook site sheet. Each count is a filter. */}
-        <div className="flex gap-1.5 overflow-x-auto border-b border-rule-2 px-5 py-2" role="group" aria-label={`Counts for ${site?.name ?? 'all sites'}`}>
+        <div className="flex gap-1.5 overflow-x-auto border-t border-rule-2 px-5 py-2" role="group" aria-label={`Counts for ${site?.name ?? 'all sites'}`}>
           {SUMMARY_COLUMNS.map((id) => {
             const on = bucket === id
             return (
@@ -329,72 +400,27 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 px-5 py-3">
-          <div className="relative min-w-[220px] flex-1 basis-[240px]">
-            <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
-            <input
-              ref={searchRef}
-              className="input !h-9 !pr-9 !pl-9"
-              placeholder="Search tag, name, user or model"
-              aria-label="Search workstations"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
-            />
-            {query && (
-              <button className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-ink-2 hover:bg-chassis" onClick={() => setQuery('')} aria-label="Clear search"><X size={14} /></button>
-            )}
-          </div>
-          <AiSearch value={ai} onChange={setAi} />
-          <button className={`btn !h-9 ${showFilters || filterCount ? 'border-ink-3' : ''}`} aria-expanded={showFilters} onClick={() => setShowFilters((x) => !x)}>
-            <SlidersHorizontal size={15} />Filters{filterCount > 0 && <span className="tnum rounded-full bg-ink px-1.5 text-xs text-sheet">{filterCount}</span>}
-          </button>
-        </div>
+        {ai && <AiResult filter={ai} shown={list.length} onClear={() => { setAi(null); setQuery('') }} />}
 
-        {ai && <AiResult filter={ai} shown={list.length} onClear={() => setAi(null)} />}
-
-        {bucket && !SUMMARY_COLUMNS.includes(bucket) && (
-          <div className="flex items-center gap-2 px-5 pb-3">
-            <button className="inline-flex h-7 items-center gap-1 rounded-full bg-chassis px-3 text-sm hover:bg-chassis-2" onClick={() => setBucket(null)} aria-label={`Remove filter ${BUCKETS[bucket].label}`}>
-              {BUCKETS[bucket].label}<X size={13} />
-            </button>
-            <span className="text-sm text-ink-3">{BUCKETS[bucket].hint}</span>
-          </div>
-        )}
-
-        {(showFilters || filterCount > 0) && (
+        {(filterCount > 0 || (bucket && !SUMMARY_COLUMNS.includes(bucket))) && (
           <div className="flex flex-wrap items-center gap-2 px-5 pb-3">
-            {showFilters ? (
-              <>
-                <select className="input !h-8 w-auto" aria-label="Status" value={status ?? ''} onChange={(e) => setStatus(statuses.find((choice) => choice === e.target.value) ?? null)}>
-                  <option value="">Any status</option>
-                  {statuses.map((choice) => <option key={choice}>{choice}</option>)}
-                </select>
-                <select className="input !h-8 w-auto" aria-label="Department" value={deptId ?? ''} onChange={(e) => setDeptId(e.target.value ? Number(e.target.value) : null)}>
-                  <option value="">Any department</option>
-                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </select>
-                <select className="input !h-8 w-auto" aria-label="Work location" value={location_ ?? ''} onChange={(e) => setLocation(e.target.value || null)}>
-                  <option value="">Any work location</option>
-                  {locations.map((l) => <option key={l}>{l}</option>)}
-                </select>
-              </>
-            ) : (
-              [status && { label: status, clear: () => setStatus(null) }, dept && { label: dept.name, clear: () => setDeptId(null) }, location_ && { label: location_, clear: () => setLocation(null) }]
-                .filter((x): x is { label: string; clear: () => void } => !!x)
-                .map((f) => (
-                  <button key={f.label} className="inline-flex h-7 items-center gap-1 rounded-full bg-chassis px-3 text-sm hover:bg-chassis-2" onClick={f.clear} aria-label={`Remove filter ${f.label}`}>
-                    {f.label}<X size={13} />
-                  </button>
-                ))
-            )}
-            {filterCount > 0 && <button className="text-sm text-ink-2 underline underline-offset-2 hover:text-ink" onClick={() => { setStatus(null); setDeptId(null); setLocation(null) }}>Clear filters</button>}
+            {[
+              bucket && !SUMMARY_COLUMNS.includes(bucket) && { key: 'bucket', label: BUCKETS[bucket].label, clear: () => setBucket(null) },
+              dept && { key: 'department', label: dept.name, clear: () => setDeptId(null) },
+              location_ && { key: 'location', label: location_, clear: () => setLocation(null) },
+            ].map((filter) => filter && (
+              <button key={filter.key} type="button" className="inline-flex h-7 items-center gap-1 rounded-full bg-chassis px-3 text-sm hover:bg-chassis-2"
+                onClick={filter.clear} aria-label={`Remove filter ${filter.label}`}>
+                {filter.label}<X size={13} aria-hidden="true" />
+              </button>
+            ))}
           </div>
         )}
 
         <div className={`row ${siteId ? '' : 'with-site'} h-9 flex-none border-y border-rule-2 bg-chassis/50`}>
-          <SortHead k="name">Workstation</SortHead>
           <SortHead k="user" className="c-user">Assigned to</SortHead>
+          <SortHead k="name">Workstation</SortHead>
+          <SortHead k="status">Status</SortHead>
           <SortHead k="model" className="c-model">Model</SortHead>
           <SortHead k="site" className="c-site">Site</SortHead>
           <SortHead k="warranty" className="justify-end whitespace-nowrap">Lifecycle</SortHead>
@@ -402,7 +428,7 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
 
         <div
           ref={scroller}
-          className="min-h-0 flex-1 overflow-y-auto"
+          className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
           tabIndex={0}
           aria-label="Workstation list. Use the arrow keys to move between records."
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
@@ -433,8 +459,9 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
               )}
             </div>
           ) : (
-            <div style={{ height: list.length * ROW_H, position: 'relative' }}>
-              {list.slice(first, last).map((r, i) => {
+            <>
+              <div aria-hidden="true" style={{ height: first * ROW_H }} />
+              {list.slice(first, last).map((r) => {
                 const on = r.w.serviceTag === openTag
                 const quiet = r.life === 'covered' || r.life === 'retired'
                 return (
@@ -442,46 +469,57 @@ export default function Inventory({ active, openTag, onOpenTag, catalogueRevisio
                     key={r.w.serviceTag}
                     onClick={() => onOpenTag(r.w.serviceTag)}
                     aria-selected={on}
-                    className={`row ${siteId ? '' : 'with-site'} absolute inset-x-0 cursor-pointer border-b border-rule-2 ${on ? 'bg-petrol-wash shadow-[inset_3px_0_0_var(--color-petrol)]' : 'hover:bg-chassis/60'} ${r.w.status === 'Retired' ? 'text-ink-2' : ''}`}
-                    style={{ top: (first + i) * ROW_H, height: ROW_H }}
+                    className={`row ${siteId ? '' : 'with-site'} cursor-pointer border-b border-rule-2 ${on ? 'bg-petrol-wash shadow-[inset_3px_0_0_var(--color-petrol)]' : 'hover:bg-chassis/60'} ${r.w.status === 'Retired' ? 'text-ink-2' : ''}`}
+                    style={{ height: ROW_H }}
                   >
+                    <div className="c-user truncate">
+                      {r.w.assignedUser ?? <span className="text-ink-3">Unassigned</span>}
+                    </div>
                     <div className="min-w-0 leading-snug">
                       <div className="flex items-center gap-1.5">
                         <Code className="truncate font-semibold">{r.w.name ?? 'Unnamed'}</Code>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <Code className="text-xs text-ink-3">{r.w.serviceTag}</Code>
-                        {r.w.status !== 'Active' && <StatusPill status={r.w.status} small />}
+                      <div className="flex items-center gap-1.5" title={r.w.serviceTag}>
+                        <Code className="truncate text-xs text-ink-3">{r.w.serviceTag}</Code>
                       </div>
                     </div>
-                    <div className="c-user truncate">
-                      {r.w.assignedUser ?? <span className="text-ink-3">Unassigned</span>}
-                    </div>
+                    <div><StatusPill status={r.w.status} small /></div>
                     <div className="c-model truncate text-ink-2">{r.modelLabel}</div>
                     <div className="c-site"><Code className="text-sm text-ink-2">{r.w.site.code}</Code></div>
-                    <div className={`flex items-center justify-end gap-2 text-sm whitespace-nowrap ${quiet ? 'text-ink-3' : 'text-ink'}`}>
+                    <div className={`flex items-center justify-end gap-2 text-right text-sm leading-snug ${quiet ? 'text-ink-3' : 'text-ink'}`}>
                       {!quiet && <span className="size-2 flex-none rounded-full" style={{ background: LIFE_COLOR[r.life] }} />}
                       {lifeShort(r.w, r.life)}
                     </div>
                   </div>
                 )
               })}
-            </div>
+              <div aria-hidden="true" style={{ height: (visibleCount - last) * ROW_H }} />
+            </>
           )}
         </div>
 
-        <div className="flex-none border-t border-rule-2 px-5 py-2 text-sm text-ink-3">
-          {inventory.state.phase === 'ready' && <span className="tnum">{list.length.toLocaleString()} workstation{list.length === 1 ? '' : 's'}</span>}
+        <div className="flex-none border-t border-rule-2 px-5 py-2 text-sm text-ink-3" role="status">
+          {inventory.state.phase === 'ready' && <span className="tnum">{visibleCount.toLocaleString()} workstation{visibleCount === 1 ? '' : 's'}</span>}
         </div>
       </section>
 
-      {active && openTag && (
-        <Detail
+      {active && creating && options.state.phase === 'ready' && (
+        <AddWorkstationPane options={options.state.data} onSaved={showCreated} onCancel={() => setCreating(false)} />
+      )}
+      {active && !creating && openTag && (
+        <WorkstationDetail
           key={openTag}
           tag={openTag}
           options={options.state.phase === 'ready' ? options.state.data : undefined}
-          onSaved={inventory.retry}
+          onSaved={(record) => {
+            if (record.serviceTag !== openTag) onOpenTag(record.serviceTag)
+            inventory.retry()
+          }}
           onClose={() => onOpenTag(null)}
+          onDeleted={() => {
+            onOpenTag((tag) => tag === openTag ? null : tag)
+            inventory.retry()
+          }}
           position={selectedIndex >= 0 ? `${selectedIndex + 1} of ${list.length.toLocaleString()}` : null}
           onStep={selectedIndex >= 0 ? move : undefined}
         />

@@ -9,7 +9,7 @@ The web app reads through the Express API. Summary shows per-site counts like th
 | Path | Contents |
 | --- | --- |
 | `database/schema.sql` | Base PostgreSQL 17 schema. Apply the workstation migration below for the current fields and history trigger. |
-| `database/seed.sql` | Fictional sample data for local development. |
+| `database/seed.sql` | Fictional sample data for local development, with 560 workstations across seven sites. |
 | `backend/` | Express and TypeScript backend with a PostgreSQL connection pool. |
 | `web/` | React, Tailwind CSS, and Vite frontend for live inventory and catalogue maintenance. |
 
@@ -21,10 +21,12 @@ From the repository root, use the PostgreSQL command-line tools to create a deve
 createdb device_tracker
 psql -v ON_ERROR_STOP=1 -d device_tracker \
   -f database/schema.sql \
-  -f database/seed.sql \
   -f database/migrations/001_workstation_fields_and_history.sql \
   -f database/migrations/002_standalone_warranty_records.sql \
-  -f database/migrations/003_ask_reporting_views.sql
+  -f database/migrations/003_ask_reporting_views.sql \
+  -f database/migrations/004_site_colors.sql \
+  -f database/migrations/005_workstation_deletion.sql \
+  -f database/seed.sql
 ```
 
 ### Backend database permissions
@@ -51,9 +53,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE admin IN SCHEMA public
 COMMIT;
 ```
 
-These grants cover data access. Schema ownership, schema creation, and table truncation are outside the app role's grant set. Row-level `DELETE` permission does not create a delete API endpoint.
+These grants cover data access. Schema ownership, schema creation, and table truncation are outside the app role's grant set.
 
-To make workstation history append-only for the app role, apply this exception after the broad table grants. History queries still use `SELECT`, and the trigger still uses `INSERT`.
+To prevent direct edits or deletes on workstation history, apply this exception after the broad table grants. Deleting a workstation still removes its history through the foreign key.
 
 ```sql
 REVOKE UPDATE, DELETE ON TABLE public.workstation_history

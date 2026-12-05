@@ -1,14 +1,12 @@
-/* Office summary: per-site counts like the workbook's Office Summary sheet, plus warranty warnings,
-   data-quality checks and a replacement forecast. Every count opens its matching records (FR-06, FR-07, R9, R10). */
+/* Inventory summary, data-quality counts, and replacement forecast. */
 
 import { useMemo } from 'react'
-import { AlertTriangle, ChevronRight } from 'lucide-react'
-import { useApiRead, type Site, type WorkstationRecord } from '../api'
-import { fmtDate, toISO } from '../dates'
-import { BUCKETS, EXPIRING_DAYS, QUALITY_CHECKS, SUMMARY_COLUMNS, countBuckets, type BucketId } from '../lifecycle'
-import { Code } from './ui'
-
-export type InventoryView = { siteId: number | null; bucket: BucketId | null }
+import { ChevronRight } from 'lucide-react'
+import { useApiRead } from '../../api/useApiRead'
+import { type Site, type WorkstationRecord } from '../../api/workstations'
+import { toISO } from '../../lib/dates'
+import { BUCKETS, QUALITY_CHECKS, SUMMARY_COLUMNS, countBuckets, type BucketId, type InventoryView } from '../../domain/lifecycle'
+import { Code } from '../../components/RecordDisplay'
 
 // Colour only marks the counts that need action, matching the inventory lifecycle colours.
 const TONE: Partial<Record<BucketId, string>> = {
@@ -32,7 +30,7 @@ export default function Summary({ onOpen, revision }: { onOpen: (view: Inventory
     const bySite = [...sites.values()]
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((site) => ({ site, counts: countBuckets(records.filter((w) => w.site.id === site.id), SUMMARY_COLUMNS, today) }))
-    const all = countBuckets(records, [...SUMMARY_COLUMNS, ...QUALITY_CHECKS, 'expiring', 'hold', 'retired'], today)
+    const all = countBuckets(records, [...SUMMARY_COLUMNS, ...QUALITY_CHECKS], today)
 
     // Replacement forecast: in-service devices by the year they become eligible.
     const year = Number(today.slice(0, 4))
@@ -63,24 +61,7 @@ export default function Summary({ onOpen, revision }: { onOpen: (view: Inventory
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-[1180px] flex-col gap-6 px-5 py-6">
-        <div>
-          <h1 className="text-2xl font-semibold">Summary</h1>
-          <p className="text-ink-2">All sites · as of {fmtDate(today)} · select any number to see those workstations</p>
-        </div>
-
-        {(all.expiring > 0 || all.eligible > 0) && (
-          <div className="flex flex-col gap-2 rounded-md border border-lapsed/40 bg-lapsed-wash px-4 py-3 sm:flex-row sm:items-center sm:gap-4" role="note">
-            <AlertTriangle size={18} className="flex-none text-[#9a5f10]" aria-hidden="true" />
-            <p className="flex-1">
-              <b className="tnum">{all.expiring}</b> warrant{all.expiring === 1 ? 'y ends' : 'ies end'} in the next {EXPIRING_DAYS} days,
-              and <b className="tnum">{all.eligible}</b> workstation{all.eligible === 1 ? ' is' : 's are'} eligible for replacement.
-            </p>
-            <div className="flex gap-2">
-              <button className="btn btn-sm" onClick={() => onOpen({ siteId: null, bucket: 'expiring' })}>Ending soon</button>
-              <button className="btn btn-sm" onClick={() => onOpen({ siteId: null, bucket: 'eligible' })}>Eligible</button>
-            </div>
-          </div>
-        )}
+        <h1 className="text-2xl font-semibold">Summary</h1>
 
         <section aria-label="Totals for all sites" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {SUMMARY_COLUMNS.map((id) => (
@@ -158,7 +139,6 @@ export default function Summary({ onOpen, revision }: { onOpen: (view: Inventory
 
           <section className="rounded-md border border-rule bg-sheet">
             <h2 className="border-b border-rule-2 px-4 py-3 font-semibold">Replacement forecast</h2>
-            <p className="px-4 pt-3 text-sm text-ink-2">In-service workstations by when they become eligible for replacement. Devices on hold ({all.hold}) are left out.</p>
             <ul className="flex flex-col gap-2 px-4 py-3">
               {forecast.map((f) => {
                 const bar = (
@@ -179,7 +159,6 @@ export default function Summary({ onOpen, revision }: { onOpen: (view: Inventory
                 )
               })}
             </ul>
-            <p className="border-t border-rule-2 px-4 py-2 text-sm text-ink-3">{all.retired} retired workstations are kept for history and not counted.</p>
           </section>
         </div>
       </div>

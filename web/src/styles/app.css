@@ -7,14 +7,14 @@
   font-style: normal;
   font-weight: 200 800;
   font-display: swap;
-  src: url('../node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2') format('woff2-variations');
+  src: url('../../node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2') format('woff2-variations');
 }
 @font-face {
   font-family: 'Atkinson Mono';
   font-style: normal;
   font-weight: 200 800;
   font-display: swap;
-  src: url('../node_modules/@fontsource-variable/atkinson-hyperlegible-mono/files/atkinson-hyperlegible-mono-latin-wght-normal.woff2') format('woff2-variations');
+  src: url('../../node_modules/@fontsource-variable/atkinson-hyperlegible-mono/files/atkinson-hyperlegible-mono-latin-wght-normal.woff2') format('woff2-variations');
 }
 
 @theme {
@@ -22,22 +22,23 @@
   --font-sans: 'Atkinson Next', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Atkinson Mono', ui-monospace, monospace;
 
-  /* Spruce chrome, white working sheet, cool grey around it. Colour otherwise only means lifecycle state. */
-  --color-chassis: #edf1f0;
-  --color-chassis-2: #e0e7e6;
+  /* Slate navy chrome, white working sheet, and cool blue-gray surrounds. */
+  --color-chassis: #eef1f6;
+  --color-chassis-2: #e1e7ef;
   --color-sheet: #ffffff;
-  --color-ink: #132a2f;
-  --color-ink-2: #4a5f63;
-  --color-ink-3: #72878a;
-  --color-rule: #d2dbda;
-  --color-rule-2: #e9eeed;
-  --color-petrol: #0d6b77;
-  --color-petrol-deep: #08505a;
-  --color-petrol-wash: #e3eff0;
-  --color-spruce: #173a3f;
-  --color-spruce-2: #244c52;
-  --color-spruce-ink: #d6e5e4;
-  --color-spruce-mute: #8fabaa;
+  --color-ink: #202b40;
+  --color-ink-2: #47566f;
+  --color-ink-3: #5f6e87;
+  --color-rule: #cfd7e4;
+  --color-rule-2: #e7ebf2;
+  --color-petrol: #405779;
+  --color-petrol-deep: #29354a;
+  --color-petrol-wash: #e7edf7;
+  --color-spruce: #29354a;
+  --color-spruce-2: #354762;
+  --color-spruce-ink: #e2e9f4;
+  --color-spruce-mute: #bac7db;
+  --color-blush: #d48f88;
 
   --color-covered: #2e8f7d;
   --color-lapsed: #d68a1f;
@@ -132,8 +133,17 @@
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) {
-  border-color: var(--color-ink-3);
-  background: #fff;
+  border-color: var(--color-petrol);
+  background: var(--color-petrol-wash);
+}
+.btn-primary {
+  border-color: var(--color-petrol);
+  background: var(--color-petrol);
+  color: var(--color-sheet);
+}
+.btn-primary:hover:not(:disabled) {
+  border-color: var(--color-petrol-deep);
+  background: var(--color-petrol-deep);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -160,8 +170,8 @@
 }
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 20px;
+  grid-template-columns: minmax(0, 1fr) 88px minmax(0, 1fr);
+  column-gap: 8px;
   align-items: center;
   padding: 0 20px;
 }
@@ -171,7 +181,8 @@
 }
 @container (min-width: 600px) {
   .row {
-    grid-template-columns: 180px minmax(0, 1fr) 220px;
+    grid-template-columns: minmax(0, 1fr) 150px 88px 175px;
+    column-gap: 16px;
   }
   .c-user {
     display: block;
@@ -179,7 +190,7 @@
 }
 @container (min-width: 860px) {
   .row {
-    grid-template-columns: 180px minmax(0, 1fr) minmax(0, 1fr) 220px;
+    grid-template-columns: minmax(0, 1fr) 180px 104px minmax(0, 1fr) 220px;
   }
   .c-model {
     display: block;
@@ -190,7 +201,7 @@
 }
 @container (min-width: 1000px) {
   .row.with-site {
-    grid-template-columns: 180px minmax(0, 1fr) minmax(0, 1fr) var(--site) 220px;
+    grid-template-columns: minmax(0, 1fr) 180px 104px minmax(0, 1fr) var(--site) 220px;
   }
   .row.with-site .c-site {
     display: block;

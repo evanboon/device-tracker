@@ -1,18 +1,12 @@
-/* Import (FR-10, R11): read the inventory workbook or an exported CSV, check every row before saving,
-   show row-level errors, then save through the existing workstation and warranty routes.
-
-   There is no server-side import route yet (API.md, planned route 4), so each row is its own request.
-   Rows with errors are skipped. If saving stops partway, rows already saved stay saved. */
+/* Workbook and CSV import preview and row-by-row saves. */
 
 import { useState, type ChangeEvent } from 'react'
 import { FileSpreadsheet, X } from 'lucide-react'
-import {
-  createWarranty, createWorkstation, updateWarranty, updateWorkstation, warrantiesPath,
-  type ManualFields, type WarrantyRecord, type WorkstationOptions, type WorkstationRecord,
-} from '../api'
-import { fmtDate } from '../dates'
-import { cellDate, readSpreadsheet, type Cell, type Sheet } from '../sheets'
-import { Code } from './ui'
+import { createWarranty, updateWarranty, warrantiesPath, type WarrantyRecord } from '../../api/warranties'
+import { createWorkstation, updateWorkstation, type ManualFields, type WorkstationOptions, type WorkstationRecord } from '../../api/workstations'
+import { fmtDate } from '../../lib/dates'
+import { cellDate, readSpreadsheet, type Cell, type Sheet } from './spreadsheet'
+import { Code } from '../../components/RecordDisplay'
 
 type Field = 'serviceTag' | 'assignedUser' | 'purchaseOrder' | 'department' | 'status' | 'location' | 'notes' | 'site' | 'warrantyExpiry'
 
@@ -53,7 +47,9 @@ type PlanRow = {
 type Plan = { file: string; rows: PlanRow[]; notes: string[] }
 
 /**
- * Turn the sheets into a list of planned changes, checking each row against the live inventory.
+ * Plan workstation and warranty writes from the workbook.
+ * Input: parsed sheets, current records, and catalogue choices.
+ * Output: preview rows marked as new, changed, unchanged, or invalid.
  */
 function buildPlan(file: string, sheets: Sheet[], existing: WorkstationRecord[], warranties: WarrantyRecord[], options: WorkstationOptions): Plan {
   const rows: PlanRow[] = []
@@ -200,6 +196,7 @@ export default function ImportPanel({ existing, options, onClose, onImported }: 
   const [show, setShow] = useState<'all' | 'changes' | 'error'>('changes')
   const [progress, setProgress] = useState(0)
 
+  /** Parse the selected file and build a preview against the current API records. */
   async function choose(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -224,6 +221,7 @@ export default function ImportPanel({ existing, options, onClose, onImported }: 
     }
   }
 
+  /** Commit eligible rows through the existing workstation and warranty write routes. */
   async function save() {
     if (!plan) return
     const todo = plan.rows.filter((r) => r.save)
@@ -346,7 +344,7 @@ export default function ImportPanel({ existing, options, onClose, onImported }: 
                   {phase === 'saving' ? `Saving ${progress} of ${toSave}…` : 'Rows with errors are skipped. Rows are saved one at a time, so a failure partway leaves earlier rows saved.'}
                 </p>
                 <button className="btn" disabled={phase === 'saving'} onClick={() => { setPlan(null); setPhase('pick') }}>Choose another file</button>
-                <button className="btn border-petrol !bg-petrol text-white hover:!bg-petrol-deep" disabled={phase === 'saving' || toSave === 0} onClick={() => void save()}>
+                <button className="btn btn-primary" disabled={phase === 'saving' || toSave === 0} onClick={() => void save()}>
                   {phase === 'saving' ? 'Saving…' : `Import ${toSave} row${toSave === 1 ? '' : 's'}`}
                 </button>
               </>

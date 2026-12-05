@@ -1,12 +1,12 @@
-/* Read .xlsx and .csv files in the browser for Import (FR-10, R11). No library: an .xlsx file is a
-   zip of XML parts, so this reads the zip directory, inflates parts with DecompressionStream, and
-   parses the XML with DOMParser. Formula cells use the value Excel last calculated. */
+/* Browser parsers for CSV and XLSX files. */
 
 export type Cell = string | number | boolean | null
 export type Sheet = { name: string; rows: { number: number; cells: Cell[] }[] }
 
 /**
- * Read every worksheet in an .xlsx file, or the single table in a .csv file.
+ * Read every worksheet in an XLSX file or the single table in a CSV file.
+ * Input: a browser file.
+ * Output: sheets with source row numbers and parsed cell values.
  */
 export async function readSpreadsheet(file: File): Promise<Sheet[]> {
   if (/\.csv$/i.test(file.name) || file.type === 'text/csv') {

@@ -3,7 +3,7 @@
 import { Router, type ErrorRequestHandler } from "express";
 import { DatabaseError } from "pg";
 import { InvalidField, readTag } from "../http/validation.js";
-import { createWarranty, listWarranties, updateWarranty } from "./queries.js";
+import { createWarranty, deleteWarranty, listWarranties, updateWarranty } from "./queries.js";
 import { readWarrantyCreate, readWarrantyPatch } from "./validation.js";
 
 export const warrantyRouter = Router();
@@ -37,6 +37,14 @@ warrantyRouter.patch("/warranties/:serviceTag", async (req, res) => {
         return;
     }
     res.json(warranty);
+});
+
+warrantyRouter.delete("/warranties/:serviceTag", async (req, res) => {
+    if (!await deleteWarranty(readTag(req.params.serviceTag))) {
+        res.status(404).json({ error: "Warranty record not found." });
+        return;
+    }
+    res.json({ deleted: true });
 });
 
 /**

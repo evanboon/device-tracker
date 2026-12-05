@@ -64,6 +64,7 @@ export function readPatchBody(body: unknown): WorkstationPatch {
     // An explicit null clears an optional field. Blank text also becomes null.
     for (const [field, value] of Object.entries(fields)) {
         switch (field) {
+            case "serviceTag": patch.serviceTag = readTag(value); break;
             case "siteId": patch.siteId = readId(value, field); break;
             case "status": patch.status = readStatus(value); break;
             case "departmentId": patch.departmentId = value === null ? null : readId(value, field); break;

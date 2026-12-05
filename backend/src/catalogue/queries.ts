@@ -8,8 +8,8 @@ const catalogues = {
     sites: {
         table: "public.member_centre",
         id: "centre_id",
-        fields: { name: "centre_name", code: "site_code", city: "city", provinceState: "province_state", active: "is_active" },
-        projection: 'centre_id AS id, centre_name AS name, site_code AS code, city, province_state AS "provinceState", is_active AS active',
+        fields: { name: "centre_name", code: "site_code", city: "city", provinceState: "province_state", active: "is_active", color: "color" },
+        projection: 'centre_id AS id, centre_name AS name, site_code AS code, city, province_state AS "provinceState", is_active AS active, color',
         order: "centre_name, centre_id",
     },
     departments: {
@@ -100,4 +100,10 @@ export async function updateCatalogueRecord(catalogue: Catalogue, id: number, in
         WHERE ${config.id} = $1
         RETURNING ${config.projection}
     `, [id, ...values])).rows[0];
+}
+
+export async function deleteCatalogueRecord(catalogue: Catalogue, id: number) {
+    const config = catalogues[catalogue];
+    const result = await pool.query(`DELETE FROM ${config.table} WHERE ${config.id} = $1`, [id]);
+    return result.rowCount === 1;
 }
