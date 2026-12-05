@@ -1,6 +1,6 @@
-/* Lifecycle states and the summary counts (FR-06) shared by the Summary page and the inventory count strip. */
+/* Workstation lifecycle states and shared inventory bucket rules. */
 
-import type { WorkstationRecord } from './api'
+import type { WorkstationRecord } from '../api/workstations'
 
 export type LifeState = 'covered' | 'lapsed' | 'replace' | 'excepted' | 'unknown' | 'retired'
 
@@ -32,13 +32,11 @@ type Bucket = { label: string; hint: string; test: (w: WorkstationRecord, today:
 const inService = (w: WorkstationRecord) => w.status !== 'Retired'
 
 /**
- * Every count the app can show. Each one is also a filter, so selecting a
- * count opens exactly the records it counted (FR-06). The first six match the
- * columns of the workbook's Office Summary sheet and the requirements list.
+ * Define the predicates used by Summary counts and Inventory filters.
  */
 export const BUCKETS = {
-  total: { label: 'Total', hint: 'In service (not retired)', test: (w) => inService(w) },
-  active: { label: 'Active', hint: 'Status is Active', test: (w) => w.status === 'Active' },
+  total: { label: 'Active', hint: 'All workstations that are not retired', test: (w) => inService(w) },
+  active: { label: 'In-Use', hint: 'Workstations that are neither spare nor retired', test: (w) => inService(w) && w.status !== 'Spare' },
   spare: { label: 'Spare', hint: 'Status is Spare', test: (w) => w.status === 'Spare' },
   lapsed: {
     label: 'Out of warranty', hint: 'In service, warranty expiry has passed',
@@ -54,8 +52,8 @@ export const BUCKETS = {
     test: (w, today) => inService(w) && !!w.warranty?.expiry && w.warranty.expiry >= today && w.warranty.expiry <= addDays(today, EXPIRING_DAYS),
   },
   hold: { label: 'Replacement on hold', hint: 'Has a replacement exception', test: (w) => inService(w) && !!w.replacementException },
-  // Data-quality checks (FR-07) that the stored data supports.
-  noWarranty: { label: 'No warranty date', hint: 'Call the service desk for the expiry date', test: (w) => inService(w) && !w.warranty?.expiry },
+  // Data-quality checks based on stored inventory fields.
+  noWarranty: { label: 'No warranty date', hint: 'Reach out to ServiceDesk for the expiry date', test: (w) => inService(w) && !w.warranty?.expiry },
   noModel: { label: 'No model', hint: 'Not matched to a device model', test: (w) => inService(w) && !w.model },
   noDepartment: { label: 'No department', hint: 'Department not set', test: (w) => inService(w) && !w.department },
   activeUnassigned: { label: 'Active but unassigned', hint: 'Status is Active with no assigned user', test: (w) => w.status === 'Active' && !w.assignedUser },
@@ -67,6 +65,7 @@ export const BUCKETS = {
 } satisfies Record<string, Bucket>
 
 export type BucketId = keyof typeof BUCKETS
+export type InventoryView = { siteId: number | null; bucket: BucketId | null }
 
 export const SUMMARY_COLUMNS: BucketId[] = ['total', 'active', 'spare', 'lapsed', 'eligible', 'review']
 export const QUALITY_CHECKS: BucketId[] = ['noWarranty', 'noModel', 'noDepartment', 'activeUnassigned', 'stale']

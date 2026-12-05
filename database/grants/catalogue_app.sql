@@ -2,7 +2,7 @@
 -- The application role must already exist and have its workstation permissions.
 BEGIN;
 
-GRANT SELECT, INSERT, UPDATE ON TABLE
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     public.member_centre,
     public.department,
     public.device_model

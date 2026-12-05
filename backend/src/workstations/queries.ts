@@ -32,11 +32,12 @@ export interface NewWorkstation {
     notes: string | null;
 }
 
-export type WorkstationPatch = Partial<Omit<NewWorkstation, "serviceTag">>;
+export type WorkstationPatch = Partial<NewWorkstation>;
 
 // Fixed column names for the manual fields accepted by PATCH. Request values
 // travel separately as SQL parameters.
 const patchColumns: Record<keyof WorkstationPatch, string> = {
+    serviceTag: "service_tag",
     siteId: "centre_id",
     status: "status",
     departmentId: "department_id",
@@ -93,7 +94,7 @@ export async function getOptions() {
     // and sort each by its display name for the add form.
     const [sites, departments] = await Promise.all([
         pool.query(`SELECT centre_id AS id, centre_name AS name, site_code AS code,
-                           is_active AS active FROM public.member_centre ORDER BY centre_name`),
+                           is_active AS active, color FROM public.member_centre ORDER BY centre_name`),
         pool.query("SELECT department_id AS id, department_name AS name FROM public.department ORDER BY department_name"),
     ]);
     return { sites: sites.rows, departments: departments.rows, statuses };
@@ -218,7 +219,7 @@ export async function updateWorkstation(serviceTag: string, patch: WorkstationPa
             }
         }
         await client.query("SELECT set_config('app.change_source', 'Manual edit', true), set_config('app.user_name', '', true)");
-        const result = await client.query(`
+        let result = await client.query(`
             WITH updated AS (
                 UPDATE public.workstation
                 SET ${assignments.join(", ")}
@@ -227,6 +228,21 @@ export async function updateWorkstation(serviceTag: string, patch: WorkstationPa
             )
             SELECT ${columns} FROM updated w ${joins}
         `, [serviceTag, ...values]);
+        if (result.rowCount && patch.serviceTag !== undefined && patch.serviceTag !== serviceTag) {
+            // History and replacement holds follow the workstation through their foreign keys.
+            // Warranty rows are independent and continue to match by their own service tag.
+            await client.query(`
+                INSERT INTO public.workstation_history
+                    (service_tag, change_field, old_value, new_value, change_source, change_timestamp)
+                VALUES ($1::varchar, 'service_tag', $2, $1::varchar, 'Manual edit', statement_timestamp())
+            `, [patch.serviceTag, serviceTag]);
+            // Read again after PostgreSQL has cascaded the tag to the related rows.
+            result = await client.query(`
+                SELECT ${columns}
+                FROM public.workstation w ${joins}
+                WHERE w.service_tag = $1
+            `, [patch.serviceTag]);
+        }
         // The history trigger skips unchanged field values. The separate
         // updated_at trigger still refreshes that timestamp on a repeated save.
         await client.query("COMMIT");
@@ -286,4 +302,9 @@ export async function getWorkstationHistory(serviceTag: string) {
         WHERE w.service_tag = $1
     `, [serviceTag]);
     return result.rows[0]?.history;
+}
+
+export async function deleteWorkstation(serviceTag: string) {
+    const result = await pool.query("DELETE FROM public.workstation WHERE service_tag = $1", [serviceTag]);
+    return result.rowCount === 1;
 }

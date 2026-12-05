@@ -3,7 +3,7 @@
 import { InvalidField, readBodyObject, readId, readText } from "../http/validation.js";
 import type { Catalogue, CatalogueInput } from "./queries.js";
 
-type FieldRule = { max: number; nullable?: boolean } | { boolean: true };
+type FieldRule = { max: number; nullable?: boolean; pattern?: RegExp } | { boolean: true };
 const rules: Record<Catalogue, Readonly<Record<string, FieldRule>>> = {
     sites: {
         name: { max: 50 },
@@ -11,6 +11,7 @@ const rules: Record<Catalogue, Readonly<Record<string, FieldRule>>> = {
         city: { max: 100, nullable: true },
         provinceState: { max: 50, nullable: true },
         active: { boolean: true },
+        color: { max: 7, nullable: true, pattern: /^#[0-9A-Fa-f]{6}$/ },
     },
     departments: { name: { max: 50 } },
     models: { name: { max: 50 }, manufacturer: { max: 50 } },
@@ -50,6 +51,9 @@ export function readCatalogueBody(catalogue: Catalogue, body: unknown, operation
         } else {
             const text = readText(value, field, rule.max);
             if (text === null && !rule.nullable) throw new InvalidField(field, "Enter a value.");
+            if (text !== null && rule.pattern && !rule.pattern.test(text)) {
+                throw new InvalidField(field, "Enter a hex color such as #B8C8E3.");
+            }
             input[field] = text;
         }
     }

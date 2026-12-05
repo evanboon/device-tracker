@@ -56,3 +56,8 @@ export async function updateWarranty(serviceTag: string, warrantyExpiry: string)
     `, [serviceTag, warrantyExpiry]);
     return result.rows[0];
 }
+
+export async function deleteWarranty(serviceTag: string) {
+    const result = await pool.query("DELETE FROM public.warranty WHERE service_tag = $1", [serviceTag]);
+    return result.rowCount === 1;
+}

@@ -4,7 +4,7 @@ import { Router, type ErrorRequestHandler, type RequestHandler } from "express";
 import { DatabaseError } from "pg";
 import { InvalidField } from "../http/validation.js";
 import {
-    createCatalogueRecord, getCatalogueRecord, listCatalogue, updateCatalogueRecord,
+    createCatalogueRecord, deleteCatalogueRecord, getCatalogueRecord, listCatalogue, updateCatalogueRecord,
     type Catalogue,
 } from "./queries.js";
 import { readCatalogueBody, readCatalogueId } from "./validation.js";
@@ -142,6 +142,16 @@ catalogueRouter.post("/models", create("models"));
  */
 catalogueRouter.patch("/models/:id", update("models"));
 
+for (const catalogue of ["sites", "departments", "models"] as const) {
+    catalogueRouter.delete(`/${catalogue}/:id`, async (req, res) => {
+        if (!await deleteCatalogueRecord(catalogue, readCatalogueId(req.params.id))) {
+            res.status(404).json({ error: "Catalogue record not found." });
+            return;
+        }
+        res.json({ deleted: true });
+    });
+}
+
 /**
  * Translate invalid fields and catalogue uniqueness conflicts into JSON errors.
  * Forward unexpected database errors to the shared Express error handler.
@@ -157,6 +167,10 @@ const handleCatalogueError: ErrorRequestHandler = (error, _req, res, next) => {
             res.status(409).json({ error: `This ${field} is already in use.`, field });
             return;
         }
+    }
+    if (error instanceof DatabaseError && error.code === "23503" && error.constraint === "fk_workstation_centre") {
+        res.status(409).json({ error: "This site still has workstations. Move them to another site before deleting it." });
+        return;
     }
     next(error);
 };

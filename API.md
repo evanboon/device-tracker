@@ -11,14 +11,19 @@ The backend uses JSON. The local examples assume the server is running at `http:
 | GET | `/api/workstations` | List, search, filter, and sort inventory. |
 | GET | `/api/workstations/:serviceTag` | Read one workstation and its related details. |
 | PATCH | `/api/workstations/:serviceTag` | Update one or more manual fields. |
+| DELETE | `/api/workstations/:serviceTag` | Permanently remove the workstation. |
 | GET | `/api/workstations/:serviceTag/history` | Read the workstation's change history. |
 | GET | `/api/sites`, `/api/departments`, `/api/models` | List catalogue records. |
 | GET | `/api/sites/:id`, `/api/departments/:id`, `/api/models/:id` | Read one catalogue record. |
 | POST | `/api/sites`, `/api/departments`, `/api/models` | Create a catalogue record. |
 | PATCH | `/api/sites/:id`, `/api/departments/:id`, `/api/models/:id` | Update supplied catalogue fields. |
+| DELETE | `/api/sites/:id`, `/api/departments/:id`, `/api/models/:id` | Remove a catalogue item. |
 | GET | `/api/warranties` | List warranties, including service tags awaiting a workstation. |
 | POST | `/api/warranties` | Record a warranty by service tag. |
 | PATCH | `/api/warranties/:serviceTag` | Correct the warranty expiry. |
+| DELETE | `/api/warranties/:serviceTag` | Remove the warranty for a service tag. |
+
+DELETE returns `200` with `{"deleted":true}` or `404` for a missing record. Deleting a workstation removes its history and replacement hold. Its warranty remains independent. Deleting a warranty leaves the workstation in inventory. Deleting a department or model clears that reference on linked workstations. A site with linked workstations returns `409`.
 
 ## Health and lookup choices
 
@@ -30,7 +35,7 @@ The backend uses JSON. The local examples assume the server is running at `http:
 
 | JSON field | POST | PATCH |
 | --- | --- | --- |
-| `serviceTag` | Required text, up to 50 characters. | Read-only. Use the tag in the path. |
+| `serviceTag` | Required text, up to 50 characters. | Optional corrected tag, up to 50 characters. Use the current tag in the path. |
 | `siteId` | Required existing site ID. | Optional existing site ID. |
 | `status` | Required status from the options route. | Optional status from the options route. |
 | `departmentId` | Optional existing department ID or `null`. | Optional existing department ID or `null`. |
@@ -44,6 +49,8 @@ IDs in JSON bodies are positive integers. Creating a workstation or transferring
 POST returns `201` with the saved workstation and a `Location` header for its detail route. A duplicate service tag returns `409`.
 
 PATCH requires at least one field. Omitted fields retain their current values. Send `null` to clear an optional field. Unknown and system-owned fields, such as `primaryUser`, are rejected. A successful PATCH returns `200` with the saved workstation. A missing tag returns `404`. Saving the same field value again refreshes `updatedAt` without adding a history entry.
+
+A service tag correction returns `409` if another workstation already uses the requested tag. History and replacement holds follow the workstation, and History records the old and new tags. Warranty records keep their original tags. The workstation's displayed warranty is looked up using the corrected tag.
 
 ## Read inventory and details
 

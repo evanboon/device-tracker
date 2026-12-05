@@ -1,47 +1,29 @@
 # Frontend integration
 
-Inventory uses the existing Express API to browse, create, edit, and retire workstations. Sites and lists uses the catalogue API. Summary and the inventory count strip are computed in the browser from `GET /api/workstations`. AI search calls `POST /api/ask` without history. Import calls the existing create and update routes for workstations and warranties, one row at a time. There is no frontend mock store, fixture inventory, or database fallback.
+Inventory uses the Express API to browse, create, edit, retire, and delete workstations. Summary computes counts from the same inventory data. Sites and lists maintains catalogue and warranty records. Sync is a placeholder.
 
-## Frontend changes
+## Frontend structure
 
-| File and line | Behavior |
+| Path | Responsibility |
 | --- | --- |
-| [web/src/App.tsx:28](web/src/App.tsx#L28) | Displays the IT Device Tracker title and navigation. The role switch is gone. Inventory first loads when visited and keeps its filters when the user changes pages. |
-| [web/src/components/Summary.tsx](web/src/components/Summary.tsx) | Per-site counts (Total, Active, Spare, Out of warranty, Replacement eligible, Needs review), a warranty warning banner, data-quality checks and a replacement forecast. Each count opens Inventory on that site and count. |
-| [web/src/lifecycle.ts](web/src/lifecycle.ts) | Defines every count once. The Summary page, the inventory count strip and the list filter share these rules, so a count and its drill-down list always agree. |
-| [web/src/components/AiSearch.tsx](web/src/components/AiSearch.tsx) | AI search box. Sends the text to `POST /api/ask` as a request for a workstation list, then filters the inventory to the returned `service_tag` values and shows the explanation, timing and SQL. |
-| [web/src/components/ImportPanel.tsx](web/src/components/ImportPanel.tsx) and [web/src/sheets.ts](web/src/sheets.ts) | Reads .xlsx (no library) or CSV, maps workbook and export columns, checks every row against live sites, departments, statuses and records, and shows row-level errors before saving. Only Site IT fields and warranty dates are imported; IT-populated columns are listed as not imported. |
-| [web/src/main.tsx:7](web/src/main.tsx#L7) | Mounts the application directly. The mock store provider has been removed. |
-| [web/src/api.ts:99](web/src/api.ts#L99) | Reads JSON from the API and surfaces connection and HTTP errors. |
-| [web/src/api.ts:120](web/src/api.ts#L120) | Manages loading, errors, retry, and cancellation when a request becomes obsolete. |
-| [web/src/components/Inventory.tsx:61](web/src/components/Inventory.tsx#L61) | Loads records from `GET /api/workstations` and lookup choices from `GET /api/workstation-options`. Work location choices come from live records. |
-| [web/src/components/Inventory.tsx:115](web/src/components/Inventory.tsx#L115) | Applies site, status, department, location, and search together in the browser. Search matches service tag, name, assigned user, and model. |
-| [web/src/components/Inventory.tsx:189](web/src/components/Inventory.tsx#L189) | Exports the current filtered and sorted live inventory to CSV. |
-| [web/src/components/Inventory.tsx:253](web/src/components/Inventory.tsx#L253) | Displays the database's sites in the inventory navigation. All sites clears the site selection. |
-| [web/src/components/Inventory.tsx:298](web/src/components/Inventory.tsx#L298) | Offers the API's status values under Filters. With Any status selected, results can include retired devices. |
-| [web/src/components/Inventory.tsx:346](web/src/components/Inventory.tsx#L346) | Distinguishes loading, API failure, and an empty result. |
-| [web/src/components/Detail.tsx:25](web/src/components/Detail.tsx#L25) | Retrieves details and history independently by service tag. |
-| [web/src/components/Detail.tsx:116](web/src/components/Detail.tsx#L116) | Displays live workstation fields, including separate assigned and primary users, stored warranty dates, and replacement holds. |
-| [web/src/components/Detail.tsx:149](web/src/components/Detail.tsx#L149) | Displays field changes, site names when available, and legacy history snapshots. |
-| [web/src/dates.ts:9](web/src/dates.ts#L9) | Formats API calendar dates without shifting them across time zones. |
-| [web/vite.config.ts:12](web/vite.config.ts#L12) | Forwards `/api` requests to Express in development and preview. The default target is `http://127.0.0.1:3000`. Set `API_PROXY_TARGET` to override it. |
+| [web/src/App.tsx](web/src/App.tsx) and [web/src/main.tsx](web/src/main.tsx) | Mount React, show the app navigation, and coordinate inventory selection and refreshes across pages. |
+| [web/src/api](web/src/api) | Same-origin HTTP client, API read state, and modules for workstation, catalogue, warranty, and Ask endpoints. |
+| [web/src/features/inventory](web/src/features/inventory) | Inventory grid, filters, keyword and AI search, CSV export, and the workstation detail and add panes. |
+| [web/src/features/catalogue](web/src/features/catalogue) | Sites, departments, models, and warranties, including inline edits and deletion. |
+| [web/src/features/import](web/src/features/import) | Read XLSX or CSV, preview validated rows, and save through the existing workstation and warranty routes. |
+| [web/src/features/summary](web/src/features/summary) and [web/src/features/sync](web/src/features/sync) | Summary counts and forecast, plus the sync placeholder. |
+| [web/src/components](web/src/components) | Shared inline editor, delete button, and record display controls. |
+| [web/src/domain](web/src/domain) | Device Tracker rules shared by features, such as lifecycle buckets and default site colors. |
+| [web/src/lib](web/src/lib) | General-purpose helpers, such as date formatting. |
+| [web/src/assets](web/src/assets) and [web/src/styles](web/src/styles) | The shared logo and favicon SVG, theme tokens, and responsive styles. |
 
-## Workstation writes
+## Data flows
 
-- [web/src/api.ts:180](web/src/api.ts#L180) adds the POST and PATCH request helpers. Field errors from Express are available to the forms.
-- [web/src/components/WorkstationForm.tsx:69](web/src/components/WorkstationForm.tsx#L69) shares the form between Add and Edit. Service tag is entered on creation and stays fixed during edits. PATCH sends only changed fields. Clearing an optional value sends `null`.
-- [web/src/components/Inventory.tsx:99](web/src/components/Inventory.tsx#L99) refreshes inventory and opens the saved record after creation. It selects that workstation's site and clears filters that might hide it.
-- [web/src/components/Detail.tsx:41](web/src/components/Detail.tsx#L41) refreshes inventory, details, and history after a successful edit. To retire a workstation, choose Retired in the edit form and confirm the change. Other fields are preserved unless edited in the same save.
-
-## Catalogue maintenance
-
-- [web/src/components/SitesAndLists.tsx:77](web/src/components/SitesAndLists.tsx#L77) switches between Sites, Departments, Models, and Warranties and loads only the active tab.
-- [web/src/components/SitesAndLists.tsx:211](web/src/components/SitesAndLists.tsx#L211) preserves the draft on API errors and shows field-specific feedback. A site can be deactivated or reactivated by changing its Active site checkbox.
-- [web/src/api.ts:148](web/src/api.ts#L148) uses the existing catalogue GET, POST, and PATCH endpoints for reads and saves.
-- [web/src/App.tsx:47](web/src/App.tsx#L47) refreshes inventory and workstation options after catalogue edits. Inactive sites stay visible as inventory filters. Workstation forms allow new assignments only to active sites and retain a workstation's current site as a choice during edits.
-
-- [web/src/components/WarrantyList.tsx:11](web/src/components/WarrantyList.tsx#L11) shows serial numbers and warranty dates. Purchasing can add an entry before its workstation exists or correct the date later. Saves refresh the warranty list and inventory.
-- [web/src/components/WarrantyList.tsx:95](web/src/components/WarrantyList.tsx#L95) keeps the serial immutable during edits and sends the date without converting it to a timestamp.
+- Inventory loads workstations and lookup options, then applies site, search, and filters in the browser. The footer and CSV export use the filtered list. Active excludes retired devices, and In-Use also excludes spares.
+- Keyword search filters as you type. AI Search submits to `POST /api/ask` on Enter and filters by the returned service tags. The result displays the explanation, timing, and SQL when available.
+- Add workstation saves a draft through POST. In the details pane, inline edits PATCH one field at a time, including service tag corrections. The details pane reads change history separately. The IT-populated section stays read-only.
+- Sites and lists loads each tab on its first visit. Sites can be deactivated or assigned a color. Catalogue and warranty writes refresh the inventory and workstation options.
+- Import validates workbook or CSV rows in the browser before sending individual requests. It can write Site IT fields and warranty dates. IT-populated workstation fields are excluded.
 
 ## Run and review locally
 

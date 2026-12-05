@@ -3,7 +3,7 @@
 import { Router } from "express";
 import { DatabaseError } from "pg";
 import {
-    createWorkstation, getOptions, getWorkstation, getWorkstationHistory,
+    createWorkstation, deleteWorkstation, getOptions, getWorkstation, getWorkstationHistory,
     listWorkstations, sortColumns, updateWorkstation,
 } from "./queries.js";
 import {
@@ -120,6 +120,14 @@ workstationRouter.get("/workstations/:serviceTag/history", async (req, res) => {
         return;
     }
     res.json(history);
+});
+
+workstationRouter.delete("/workstations/:serviceTag", async (req, res) => {
+    if (!await deleteWorkstation(readTag(req.params.serviceTag))) {
+        res.status(404).json({ error: "Workstation not found." });
+        return;
+    }
+    res.json({ deleted: true });
 });
 
 // Express forwards rejected async handlers here. Unexpected errors go to the
